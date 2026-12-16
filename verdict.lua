@@ -3007,7 +3007,7 @@ local function CreateUI()
                 if flags.itemESP then
                     pcall(scanWorkspaceItems)
                 end
-                task.wait(2.5)
+                task.wait(6)
             end
         end)
     end
