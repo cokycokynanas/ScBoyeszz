@@ -40,11 +40,19 @@ local createFloatingTPWidget = nil
 -- Helpers for Notifications
 local function sendNotification(title, text, duration)
     pcall(function()
-        game:GetService("StarterGui"):SetCore("SendNotification", {
-            Title = title or "⚡ Boyesz Tonz",
-            Text = text or "",
-            Duration = duration or 3
-        })
+        if Fluent and Fluent.Notify then
+            Fluent:Notify({
+                Title = title or "⚡ Boyesz Tonz",
+                Content = text or "",
+                Duration = duration or 3
+            })
+        else
+            game:GetService("StarterGui"):SetCore("SendNotification", {
+                Title = title or "⚡ Boyesz Tonz",
+                Text = text or "",
+                Duration = duration or 3
+            })
+        end
     end)
 end
 
@@ -444,7 +452,8 @@ local function getHRP()
     return char and char:FindFirstChild("HumanoidRootPart")
 end
 
--- Rayfield reference (set after UI init)
+-- Fluent & UI reference (set after UI init)
+local Fluent = nil
 local Rayfield = nil
 
 -- Utility
@@ -1611,34 +1620,238 @@ end
 
 
 -- UI & Feature init
-local function CreateUI()
-    -- Load Rayfield
-    local success, rf = pcall(function()
-        return loadstring(game:HttpGet("https://raw.githubusercontent.com/cokycokynanas/ScBoyeszz/refs/heads/main/rf.lua"))()
+local mobileToggleGui = nil
+local function setupMobileToggleButton(rawWindow)
+    if mobileToggleGui then
+        pcall(function() mobileToggleGui:Destroy() end)
+        mobileToggleGui = nil
+    end
+
+    local parent = (gethui and gethui()) or LocalPlayer:FindFirstChildOfClass("PlayerGui")
+    if not parent then return end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "BoyeszFluentMobileToggle"
+    gui.ResetOnSpawn = false
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.DisplayOrder = 9999
+    gui.Parent = parent
+    mobileToggleGui = gui
+
+    local btn = Instance.new("ImageButton")
+    btn.Name = "ToggleBtn"
+    btn.Size = UDim2.fromOffset(46, 46)
+    btn.Position = UDim2.new(0, 15, 0.45, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
+    btn.BackgroundTransparency = 0.2
+    btn.Active = true
+    btn.Draggable = true
+    btn.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 23)
+    corner.Parent = btn
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(0, 170, 255)
+    stroke.Thickness = 1.8
+    stroke.Transparency = 0.2
+    stroke.Parent = btn
+
+    local icon = Instance.new("TextLabel")
+    icon.Size = UDim2.fromScale(1, 1)
+    icon.BackgroundTransparency = 1
+    icon.Text = "⚡"
+    icon.TextSize = 22
+    icon.TextColor3 = Color3.fromRGB(0, 215, 255)
+    icon.Parent = btn
+
+    btn.MouseButton1Click:Connect(function()
+        if rawWindow and rawWindow.Root then
+            rawWindow.Root.Visible = not rawWindow.Root.Visible
+        elseif Fluent and Fluent.GUI then
+            Fluent.GUI.Enabled = not Fluent.GUI.Enabled
+        end
     end)
-    if not success or not rf then
-        success, rf = pcall(function()
-            return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+end
+
+local function wrapFluentTab(rawTab)
+    local wrapper = {}
+    wrapper._rawTab = rawTab
+
+    function wrapper:CreateSection(title)
+        return rawTab:AddSection(title or "")
+    end
+
+    function wrapper:CreateButton(opts)
+        return rawTab:AddButton({
+            Title = opts.Name or opts.Title or "Button",
+            Description = opts.Description or "",
+            Callback = opts.Callback or function() end
+        })
+    end
+
+    function wrapper:CreateToggle(opts)
+        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Toggle_" .. tostring(math.random(10000, 99999)))
+        local defaultVal = false
+        if opts.CurrentValue ~= nil then
+            defaultVal = opts.CurrentValue
+        elseif opts.Default ~= nil then
+            defaultVal = opts.Default
+        end
+
+        local toggle = rawTab:AddToggle(id, {
+            Title = opts.Name or opts.Title or "Toggle",
+            Description = opts.Description or "",
+            Default = defaultVal,
+            Callback = opts.Callback or function() end
+        })
+
+        toggle.CurrentValue = toggle.Value
+        function toggle:Set(val)
+            self:SetValue(val)
+            self.CurrentValue = self.Value
+        end
+        toggle:OnChanged(function()
+            toggle.CurrentValue = toggle.Value
+        end)
+
+        return toggle
+    end
+
+    function wrapper:CreateSlider(opts)
+        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Slider_" .. tostring(math.random(10000, 99999)))
+        local minVal = (opts.Range and opts.Range[1]) or opts.Min or 0
+        local maxVal = (opts.Range and opts.Range[2]) or opts.Max or 100
+        local inc = opts.Increment or 1
+        local decimals = 0
+        if inc < 1 then
+            local str = tostring(inc)
+            local dot = str:find("%.")
+            if dot then decimals = #str - dot end
+        end
+        local defaultVal = opts.CurrentValue or opts.Default or minVal
+
+        local slider = rawTab:AddSlider(id, {
+            Title = opts.Name or opts.Title or "Slider",
+            Description = opts.Suffix and ("Satuan: " .. opts.Suffix) or opts.Description or "",
+            Default = defaultVal,
+            Min = minVal,
+            Max = maxVal,
+            Rounding = decimals,
+            Callback = opts.Callback or function() end
+        })
+
+        slider.CurrentValue = slider.Value
+        function slider:Set(val)
+            self:SetValue(val)
+            self.CurrentValue = self.Value
+        end
+        slider:OnChanged(function()
+            slider.CurrentValue = slider.Value
+        end)
+
+        return slider
+    end
+
+    function wrapper:CreateDropdown(opts)
+        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Dropdown_" .. tostring(math.random(10000, 99999)))
+        local defaultVal = opts.CurrentOption
+        if type(defaultVal) == "table" then
+            defaultVal = defaultVal[1]
+        end
+        local values = opts.Options or opts.Values or {}
+
+        local dd = rawTab:AddDropdown(id, {
+            Title = opts.Name or opts.Title or "Dropdown",
+            Description = opts.Description or "",
+            Values = values,
+            Multi = opts.MultipleOptions or opts.Multi or false,
+            Default = defaultVal,
+            Callback = opts.Callback or function() end
+        })
+
+        dd.CurrentOption = dd.Value
+        function dd:Set(val)
+            local chosen = (type(val) == "table" and val[1]) or val
+            self:SetValue(chosen)
+            self.CurrentOption = self.Value
+        end
+        function dd:Refresh(newValues, clear)
+            self:SetValues(newValues)
+            if clear and #newValues > 0 then
+                self:SetValue(newValues[1])
+            end
+            self.CurrentOption = self.Value
+        end
+        dd:OnChanged(function()
+            dd.CurrentOption = dd.Value
+        end)
+
+        return dd
+    end
+
+    function wrapper:CreateInput(opts)
+        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Input_" .. tostring(math.random(10000, 99999)))
+        local input = rawTab:AddInput(id, {
+            Title = opts.Name or opts.Title or "Input",
+            Default = opts.CurrentValue or opts.Default or "",
+            Placeholder = opts.PlaceholderText or opts.Placeholder or "",
+            Finished = true,
+            Callback = opts.Callback or function() end
+        })
+        return input
+    end
+
+    function wrapper:CreateParagraph(opts)
+        return rawTab:AddParagraph({
+            Title = opts.Title or opts.Name or "",
+            Content = opts.Content or ""
+        })
+    end
+
+    return wrapper
+end
+
+local function CreateUI()
+    -- Load Fluent UI
+    local success, fl = pcall(function()
+        return loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+    end)
+    if not success or not fl then
+        success, fl = pcall(function()
+            return loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/download/1.1.0/main.lua"))()
         end)
     end
-    if not success or not rf then
-        warn("[Boyesz Tonz] Failed to load Rayfield UI library")
+    if not success or not fl then
+        warn("[Boyesz Tonz] Failed to load Fluent UI library")
         return
     end
-    Rayfield = rf
+    Fluent = fl
+    Rayfield = fl -- Compatibility alias
 
-    -- Create Window
-    local Window = Rayfield:CreateWindow({
-        Name = "Boyesz Tonz Tools",
-        LoadingTitle = "⚡ Boyesz Tonz Tools ⚡",
-        LoadingSubtitle = "v2 · By Boyeszz Tonz ♡",
-        ConfigurationSaving = { Enabled = false },
-        KeySystem = false,
-        Theme = "DarkBlue",
-        DisableBuildWarnings = true,
-        DisableRayfieldPrompts = true,
+    -- Create Window with Fluent UI
+    local rawWindow = Fluent:CreateWindow({
+        Title = "Boyesz Tonz Tools",
+        SubTitle = "v2 · By Boyeszz Tonz ♡",
+        TabWidth = 160,
+        Size = UDim2.fromOffset(580, 460),
+        Acrylic = false, -- False agar ringan dan anti-lag di HP/Mobile
+        Theme = "Dark",
+        MinimizeKey = Enum.KeyCode.LeftControl
     })
-    windows.Window = Window
+    windows.Window = rawWindow
+
+    local Window = {}
+    function Window:CreateTab(title, icon)
+        local iconName = icon
+        if icon == "sword" then iconName = "swords" end
+        local rawTab = rawWindow:AddTab({
+            Title = title,
+            Icon = iconName
+        })
+        return wrapFluentTab(rawTab)
+    end
 
     -- 1. MAIN TAB (Karakter & Fisik)
     local Main = Window:CreateTab("Main", "shield")
@@ -3933,11 +4146,41 @@ local function CreateUI()
         end
     })
 
+    ConfigTab:CreateSection("Fluent UI Theme & Interface")
+    ConfigTab:CreateDropdown({
+        Name = "Pilih Tema Fluent",
+        Options = {"Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose"},
+        CurrentOption = {"Dark"},
+        Callback = function(theme)
+            local chosen = (type(theme) == "table" and theme[1]) or theme
+            if Fluent and Fluent.SetTheme then
+                Fluent:SetTheme(chosen)
+            end
+        end
+    })
+    ConfigTab:CreateToggle({
+        Name = "Efek Blur Acrylic (Kaca)",
+        CurrentValue = false,
+        Callback = function(enabled)
+            if Fluent and Fluent.ToggleAcrylic then
+                Fluent:ToggleAcrylic(enabled)
+            end
+        end
+    })
+
     ConfigTab:CreateSection("Panduan Database & Backup")
     ConfigTab:CreateParagraph({
         Title = "Info Penyimpanan",
         Content = "File config disimpan di folder: 'BoyeszTonz_Config/' dalam format JSON.\nMenyimpan status toggle fitur, slider, 30 slot teleport, dan floating teleport widget yang sedang aktif."
     })
+
+    -- Select first tab (Main)
+    pcall(function()
+        rawWindow:SelectTab(1)
+    end)
+
+    -- Setup draggable floating toggle button for mobile
+    setupMobileToggleButton(rawWindow)
 
     -- Auto-load check on initial startup
     task.spawn(function()
@@ -3953,6 +4196,13 @@ task.spawn(function()
             lastPlace = game.PlaceId
             clearAllConns()
             windows = {}
+            if mobileToggleGui then
+                pcall(function() mobileToggleGui:Destroy() end)
+                mobileToggleGui = nil
+            end
+            if Fluent and Fluent.Destroy then
+                pcall(function() Fluent:Destroy() end)
+            end
             -- Kembalikan hitbox ke normal sebelum memuat ulang
             setHitbox(false) 
             local ok, err = pcall(CreateUI)
