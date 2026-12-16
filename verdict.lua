@@ -2694,6 +2694,11 @@ local function CreateUI()
                     local dist = math.floor((hrp.Position - myPos).Magnitude)
                     local inRange = (dist <= (espMaxDistance or 1500))
                     local espColor = getESPColor(plr, idx)
+                    local now = tick()
+                    local shouldUpdateText = (now - (data.lastTextUpdate or 0)) >= 0.15
+                    if shouldUpdateText then
+                        data.lastTextUpdate = now
+                    end
 
                     -- 1. BILLBOARD (Name & Health Bar)
                     if flags.playerESP and inRange then
@@ -2703,35 +2708,37 @@ local function CreateUI()
                         local bb = data.Billboard
                         if bb then
                             bb.Enabled = true
-                            local card = bb:FindFirstChild("Card")
-                            if card then
-                                local infoText = card:FindFirstChild("InfoText")
-                                local healthFill = card:FindFirstChild("HealthBg") and card.HealthBg:FindFirstChild("HealthFill")
-                                local stroke = card:FindFirstChild("Stroke")
+                            if shouldUpdateText then
+                                local card = bb:FindFirstChild("Card")
+                                if card then
+                                    local infoText = card:FindFirstChild("InfoText")
+                                    local healthFill = card:FindFirstChild("HealthBg") and card.HealthBg:FindFirstChild("HealthFill")
+                                    local stroke = card:FindFirstChild("Stroke")
 
-                                local healthPercent = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
+                                    local healthPercent = math.clamp(hum.Health / math.max(hum.MaxHealth, 1), 0, 1)
 
-                                if infoText then
-                                    if flags.distanceESP then
-                                        infoText.Text = string.format("%s | %d HP | [%dm]", plr.Name, math.floor(hum.Health), dist)
-                                    else
-                                        infoText.Text = string.format("%s | %d HP", plr.Name, math.floor(hum.Health))
+                                    if infoText then
+                                        if flags.distanceESP then
+                                            infoText.Text = string.format("%s | %d HP | [%dm]", plr.Name, math.floor(hum.Health), dist)
+                                        else
+                                            infoText.Text = string.format("%s | %d HP", plr.Name, math.floor(hum.Health))
+                                        end
                                     end
-                                end
 
-                                if healthFill then
-                                    healthFill.Size = UDim2.new(healthPercent, 0, 1, 0)
-                                    if healthPercent > 0.6 then
-                                        healthFill.BackgroundColor3 = Color3.fromRGB(0, 255, 120)
-                                    elseif healthPercent > 0.3 then
-                                        healthFill.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
-                                    else
-                                        healthFill.BackgroundColor3 = Color3.fromRGB(255, 60, 60)
+                                    if healthFill then
+                                        healthFill.Size = UDim2.new(healthPercent, 0, 1, 0)
+                                        if healthPercent > 0.6 then
+                                            healthFill.BackgroundColor3 = Color3.fromRGB(0, 255, 120)
+                                        elseif healthPercent > 0.3 then
+                                            healthFill.BackgroundColor3 = Color3.fromRGB(255, 200, 0)
+                                        else
+                                            healthFill.BackgroundColor3 = Color3.fromRGB(255, 60, 60)
+                                        end
                                     end
-                                end
 
-                                if stroke then
-                                    stroke.Color = espColor
+                                    if stroke then
+                                        stroke.Color = espColor
+                                    end
                                 end
                             end
                         end
@@ -2786,8 +2793,10 @@ local function CreateUI()
                                 local dLabel = data.Box:FindFirstChild("Distance")
                                 if dLabel then
                                     if flags.distanceESP then
-                                        dLabel.Text = string.format("[%dm]", dist)
-                                        dLabel.TextColor3 = espColor
+                                        if shouldUpdateText then
+                                            dLabel.Text = string.format("[%dm]", dist)
+                                            dLabel.TextColor3 = espColor
+                                        end
                                         dLabel.Visible = true
                                     else
                                         dLabel.Visible = false
