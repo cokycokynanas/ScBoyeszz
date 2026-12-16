@@ -16,6 +16,110 @@ local GuiService = game:GetService("GuiService")
 local Stats = game:GetService("Stats")
 local LocalPlayer = Players.LocalPlayer
 
+-- ===== Universal Drag Helper (Mouse + Touch) =====
+-- Roblox's legacy `.Draggable = true` only responds to mouse input,
+-- so floating buttons/HUD/widgets cannot be dragged on mobile/touch.
+-- Helper ini mendukung mouse DAN sentuhan (touch), serta menggeser bebas
+-- ke kanan/kiri/atas/bawah dengan batas layar.
+local function makeTouchDraggable(guiObject, dragHandle)
+    if not guiObject then return nil end
+    dragHandle = dragHandle or guiObject
+    if not dragHandle then return nil end
+
+    local dragging = false
+    local moved = false
+    local dragStart = Vector2.zero
+    local startTopLeft = Vector2.zero
+    local changedConn, endedConn = nil, nil
+
+    local function getViewportSize()
+        local cam = Workspace.CurrentCamera
+        if cam then
+            return cam.ViewportSize
+        end
+        return Vector2.new(
+            UserInputService:GetScreenResolution().X,
+            UserInputService:GetScreenResolution().Y
+        )
+    end
+
+    local function applyPosition(input)
+        local delta = input.Position - dragStart
+        if not moved and delta.Magnitude > 3 then
+            moved = true
+        end
+
+        local absSize = guiObject.AbsoluteSize
+        local viewSize = getViewportSize()
+        local topLeft = startTopLeft + delta
+
+        -- Clamp agar elemen tidak keluar dari layar
+        local maxX = math.max(0, viewSize.X - absSize.X)
+        local maxY = math.max(0, viewSize.Y - absSize.Y)
+        topLeft = Vector2.new(
+            math.clamp(topLeft.X, 0, maxX),
+            math.clamp(topLeft.Y, 0, maxY)
+        )
+
+        -- Position mengacu ke AnchorPoint, sedangkan topLeft adalah pojok kiri-atas
+        local anchorOffset = Vector2.new(absSize.X * guiObject.AnchorPoint.X, absSize.Y * guiObject.AnchorPoint.Y)
+        guiObject.Position = UDim2.fromOffset(topLeft.X + anchorOffset.X, topLeft.Y + anchorOffset.Y)
+    end
+
+    local function stopDrag()
+        if not dragging then return end
+        dragging = false
+        if changedConn then changedConn:Disconnect() changedConn = nil end
+        if endedConn then endedConn:Disconnect() endedConn = nil end
+        if moved then
+            -- Tandai waktu terakhir digeser supaya handler klik bisa mengabaikannya
+            guiObject:SetAttribute("LastDragTime", os.clock())
+        end
+    end
+
+    dragHandle.InputBegan:Connect(function(input, processed)
+        local t = input.UserInputType
+        if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
+        -- Jangan mulai drag jika input sudah diproses GUI lain (mis. tombol topbar)
+        if processed then return end
+
+        dragging = true
+        moved = false
+        dragStart = input.Position
+        startTopLeft = guiObject.AbsolutePosition
+
+        if changedConn then changedConn:Disconnect() end
+        if endedConn then endedConn:Disconnect() end
+
+        changedConn = UserInputService.InputChanged:Connect(function(inp)
+            if not dragging then return end
+            if inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch then
+                applyPosition(inp)
+            end
+        end)
+
+        endedConn = UserInputService.InputEnded:Connect(function(inp)
+            if not dragging then return end
+            if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+                stopDrag()
+            end
+        end)
+    end)
+
+    guiObject.Destroying:Connect(stopDrag)
+
+    return {
+        IsDragging = function() return dragging end
+    }
+end
+
+-- Helper untuk mengecek apakah elemen baru saja selesai digeser (agar klik tidak ikut terpicu)
+local function wasJustDragged(guiObject)
+    if not guiObject then return false end
+    local last = tonumber(guiObject:GetAttribute("LastDragTime")) or -10
+    return (os.clock() - last) < 0.25
+end
+
 -- General state
 local lastPlace = nil
 local conns = {} -- store active connections
@@ -868,8 +972,8 @@ local function updateAutoClickMarker(visible)
     dot.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
     dot.BackgroundTransparency = 0.3
     dot.Active = true
-    dot.Draggable = true
     dot.Parent = gui
+    makeTouchDraggable(dot)
 
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(1, 0)
@@ -1308,8 +1412,8 @@ local function setFpsPingHUD(enabled)
         frame.BackgroundTransparency = 0.25
         frame.BorderSizePixel = 0
         frame.Active = true
-        frame.Draggable = true
         frame.Parent = gui
+        makeTouchDraggable(frame)
 
         local corner = Instance.new("UICorner")
         corner.CornerRadius = UDim.new(0, 8)
@@ -1453,8 +1557,8 @@ local function setShiftlock(enabled)
             btn.Font = Enum.Font.GothamBold
             btn.TextSize = 11
             btn.Active = true
-            btn.Draggable = true
             btn.Parent = gui
+            makeTouchDraggable(btn)
 
             local corner = Instance.new("UICorner")
             corner.CornerRadius = UDim.new(1, 0)
@@ -1467,6 +1571,7 @@ local function setShiftlock(enabled)
 
             local isActive = false
             btn.MouseButton1Click:Connect(function()
+                if wasJustDragged(btn) then return end
                 isActive = not isActive
                 if isActive then
                     btn.Text = "🔒 ON"
@@ -1645,8 +1750,8 @@ local function setupMobileToggleButton(rawWindow)
     btn.BackgroundColor3 = Color3.fromRGB(20, 22, 32)
     btn.BackgroundTransparency = 0.2
     btn.Active = true
-    btn.Draggable = true
     btn.Parent = gui
+    makeTouchDraggable(btn)
 
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, 23)
@@ -1667,6 +1772,7 @@ local function setupMobileToggleButton(rawWindow)
     icon.Parent = btn
 
     btn.MouseButton1Click:Connect(function()
+        if wasJustDragged(btn) then return end
         if rawWindow and rawWindow.Root then
             rawWindow.Root.Visible = not rawWindow.Root.Visible
         elseif Fluent and Fluent.GUI then
@@ -3561,7 +3667,6 @@ local function CreateUI()
         frame.BackgroundTransparency = 0.2
         frame.BorderSizePixel = 0
         frame.Active = true
-        frame.Draggable = true
         frame.Parent = gui
 
         local corner = Instance.new("UICorner")
@@ -3576,8 +3681,8 @@ local function CreateUI()
 
         local title = Instance.new("TextLabel")
         title.Name = "Title"
-        title.Size = UDim2.new(1, -20, 0, 14)
-        title.Position = UDim2.new(0, 8, 0, 3)
+        title.Size = UDim2.new(1, -42, 0, 16)
+        title.Position = UDim2.new(0, 8, 0, 2)
         title.Text = string.format("⚡ Quick TP Slot %d", slotId)
         title.TextColor3 = Color3.fromRGB(0, 200, 255)
         title.TextTransparency = 0.2
@@ -3585,7 +3690,10 @@ local function CreateUI()
         title.Font = Enum.Font.GothamBold
         title.TextSize = 10
         title.TextXAlignment = Enum.TextXAlignment.Left
+        title.Active = true
         title.Parent = frame
+        -- Geser widget lewat bagian judul (mendukung mouse & touch)
+        makeTouchDraggable(frame, title)
 
         local closeBtn = Instance.new("TextButton")
         closeBtn.Name = "CloseBtn"

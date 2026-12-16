@@ -841,6 +841,8 @@ end
 local function makeDraggable(object, dragObject, enableTaptic, tapticOffset)
 	local dragging = false
 	local relative = nil
+	local isTouchDrag = false
+	local dragPointer = Vector2.zero
 
 	local offset = Vector2.zero
 	local screenGui = object:FindFirstAncestorWhichIsA("ScreenGui")
@@ -872,8 +874,10 @@ local function makeDraggable(object, dragObject, enableTaptic, tapticOffset)
 		local inputType = input.UserInputType.Name
 		if inputType == "MouseButton1" or inputType == "Touch" then
 			dragging = true
+			isTouchDrag = (inputType == "Touch")
+			dragPointer = isTouchDrag and input.Position or UserInputService:GetMouseLocation()
 
-			relative = object.AbsolutePosition + object.AbsoluteSize * object.AnchorPoint - UserInputService:GetMouseLocation()
+			relative = object.AbsolutePosition + object.AbsoluteSize * object.AnchorPoint - dragPointer
 			if enableTaptic and not Hidden then
 				TweenService:Create(dragBarCosmetic, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {Size = UDim2.new(0, 110, 0, 4), BackgroundTransparency = 0}):Play()
 			end
@@ -895,9 +899,17 @@ local function makeDraggable(object, dragObject, enableTaptic, tapticOffset)
 		end
 	end)
 
+	local pointerChanged = UserInputService.InputChanged:Connect(function(input)
+		if not dragging then return end
+		if input.UserInputType.Name == "Touch" then
+			dragPointer = input.Position
+		end
+	end)
+
 	local renderStepped = RunService.RenderStepped:Connect(function()
 		if dragging and not Hidden then
-			local position = UserInputService:GetMouseLocation() + relative + offset
+			local pointer = isTouchDrag and dragPointer or UserInputService:GetMouseLocation()
+			local position = pointer + relative + offset
 			if enableTaptic and tapticOffset then
 				TweenService:Create(object, TweenInfo.new(0.4, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Position = UDim2.fromOffset(position.X, position.Y)}):Play()
 				TweenService:Create(dragObject.Parent, TweenInfo.new(0.05, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out), {Position = UDim2.fromOffset(position.X, position.Y + ((useMobileSizing and tapticOffset[2]) or tapticOffset[1]))}):Play()
@@ -912,6 +924,7 @@ local function makeDraggable(object, dragObject, enableTaptic, tapticOffset)
 
 	object.Destroying:Connect(function()
 		if inputEnded then inputEnded:Disconnect() end
+		if pointerChanged then pointerChanged:Disconnect() end
 		if renderStepped then renderStepped:Disconnect() end
 	end)
 end
