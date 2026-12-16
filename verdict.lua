@@ -28,8 +28,10 @@ local function makeTouchDraggable(guiObject, dragHandle)
 
     local dragging = false
     local moved = false
+    local blockedByButton = false
     local dragStart = Vector2.zero
     local startTopLeft = Vector2.zero
+    local startPosition = nil
     local changedConn, endedConn = nil, nil
 
     local function getViewportSize()
@@ -56,14 +58,23 @@ local function makeTouchDraggable(guiObject, dragHandle)
         -- Clamp agar elemen tidak keluar dari layar
         local maxX = math.max(0, viewSize.X - absSize.X)
         local maxY = math.max(0, viewSize.Y - absSize.Y)
-        topLeft = Vector2.new(
+        local clamped = Vector2.new(
             math.clamp(topLeft.X, 0, maxX),
             math.clamp(topLeft.Y, 0, maxY)
         )
 
-        -- Position mengacu ke AnchorPoint, sedangkan topLeft adalah pojok kiri-atas
-        local anchorOffset = Vector2.new(absSize.X * guiObject.AnchorPoint.X, absSize.Y * guiObject.AnchorPoint.Y)
-        guiObject.Position = UDim2.fromOffset(topLeft.X + anchorOffset.X, topLeft.Y + anchorOffset.Y)
+        -- Terapkan perubahan sebagai delta pada Position awal.
+        -- Jangan pakai AbsolutePosition langsung sebagai offset karena untuk
+        -- ScreenGui dengan IgnoreGuiInset=false, AbsolutePosition sudah terkena
+        -- inset topbar sehingga widget akan meloncat saat mulai digeser.
+        local finalDelta = clamped - startTopLeft
+        local sp = startPosition
+        if sp then
+            guiObject.Position = UDim2.new(
+                sp.X.Scale, sp.X.Offset + finalDelta.X,
+                sp.Y.Scale, sp.Y.Offset + finalDelta.Y
+            )
+        end
     end
 
     local function stopDrag()
@@ -80,13 +91,14 @@ local function makeTouchDraggable(guiObject, dragHandle)
     dragHandle.InputBegan:Connect(function(input, processed)
         local t = input.UserInputType
         if t ~= Enum.UserInputType.MouseButton1 and t ~= Enum.UserInputType.Touch then return end
-        -- Jangan mulai drag jika input sudah diproses GUI lain (mis. tombol topbar)
-        if processed then return end
+        -- Jangan mulai drag kalau tekanan berasal dari tombol di dalam widget
+        if blockedByButton then return end
 
         dragging = true
         moved = false
         dragStart = input.Position
         startTopLeft = guiObject.AbsolutePosition
+        startPosition = guiObject.Position
 
         if changedConn then changedConn:Disconnect() end
         if endedConn then endedConn:Disconnect() end
@@ -106,7 +118,29 @@ local function makeTouchDraggable(guiObject, dragHandle)
         end)
     end)
 
-    guiObject.Destroying:Connect(stopDrag)
+    -- Tandai jika ada tombol (GuiButton) di dalam objek yang sedang ditekan,
+    -- supaya menekan tombol tidak memulai drag.
+    local pressGuardConn = UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            blockedByButton = false
+        end
+    end)
+
+    for _, desc in ipairs(guiObject:GetDescendants()) do
+        if desc:IsA("GuiButton") then
+            desc.InputBegan:Connect(function(input)
+                local t = input.UserInputType
+                if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+                    blockedByButton = true
+                end
+            end)
+        end
+    end
+
+    guiObject.Destroying:Connect(function()
+        stopDrag()
+        if pressGuardConn then pressGuardConn:Disconnect() pressGuardConn = nil end
+    end)
 
     return {
         IsDragging = function() return dragging end
@@ -140,6 +174,66 @@ for i = 1, 30 do savedSlots[i] = nil end
 local quickSavedCFrames = {}
 local floatingTPWidgets = {}
 local createFloatingTPWidget = nil
+-- Posisi elemen mengambang (toggle mobile, HUD, shiftlock, widget Quick TP)
+-- agar bisa disimpan/dimuat lewat ConfigManager.
+local floatingPositions = {}
+local trackedFloatingObjects = {}
+
+-- State Auto-Clicker harus dideklarasikan sebelum ConfigManager karena
+-- dipakai di ConfigManager:Save / Load (kalau tidak, nilainya jadi global).
+local autoClickPositionMode = "bottom" -- "bottom", "center", "custom"
+local customClickCoords = nil
+
+local function clampFloatingOnScreen(obj)
+    local cam = Workspace.CurrentCamera
+    local view = cam and cam.ViewportSize
+    if not view or not obj or not obj.Parent then return end
+    local absPos = obj.AbsolutePosition
+    local absSize = obj.AbsoluteSize
+    local dx, dy = 0, 0
+    if absPos.X < 0 then
+        dx = -absPos.X
+    elseif absPos.X + absSize.X > view.X then
+        dx = view.X - (absPos.X + absSize.X)
+    end
+    if absPos.Y < 0 then
+        dy = -absPos.Y
+    elseif absPos.Y + absSize.Y > view.Y then
+        dy = view.Y - (absPos.Y + absSize.Y)
+    end
+    if dx ~= 0 or dy ~= 0 then
+        local p = obj.Position
+        obj.Position = UDim2.new(p.X.Scale, p.X.Offset + dx, p.Y.Scale, p.Y.Offset + dy)
+    end
+end
+
+local function applyFloatingPosition(key, obj)
+    if not obj then return end
+    local d = floatingPositions[key]
+    if not d then return end
+    obj.Position = UDim2.new(
+        tonumber(d.xScale) or 0, tonumber(d.xOffset) or 0,
+        tonumber(d.yScale) or 0, tonumber(d.yOffset) or 0
+    )
+    task.defer(function()
+        if obj.Parent then clampFloatingOnScreen(obj) end
+    end)
+end
+
+local function trackFloatingPosition(key, obj)
+    if not obj then return end
+    trackedFloatingObjects[key] = obj
+    applyFloatingPosition(key, obj)
+    obj:GetPropertyChangedSignal("Position"):Connect(function()
+        local p = obj.Position
+        floatingPositions[key] = {
+            xScale = p.X.Scale,
+            xOffset = p.X.Offset,
+            yScale = p.Y.Scale,
+            yOffset = p.Y.Offset
+        }
+    end)
+end
 
 -- Helpers for Notifications
 local function sendNotification(title, text, duration)
@@ -279,7 +373,8 @@ function ConfigManager:Save(configName)
         teleport = {
             savedSlots = {},
             quickTP = {}
-        }
+        },
+        uiPositions = {}
     }
 
     -- 1. Save UI Toggles
@@ -300,6 +395,18 @@ function ConfigManager:Save(configName)
     for name, dropdownObj in pairs(UIControls.Dropdowns) do
         if dropdownObj and dropdownObj.CurrentOption then
             data.dropdowns[name] = dropdownObj.CurrentOption
+        end
+    end
+
+    -- 3b. Save posisi elemen UI mengambang (bisa digeser)
+    for key, p in pairs(floatingPositions) do
+        if type(p) == "table" then
+            data.uiPositions[key] = {
+                xScale = p.xScale or 0,
+                xOffset = p.xOffset or 0,
+                yScale = p.yScale or 0,
+                yOffset = p.yOffset or 0
+            }
         end
     end
 
@@ -370,6 +477,25 @@ function ConfigManager:Load(configName)
     if not ok or type(data) ~= "table" then
         sendNotification("❌ Config Error", "Format data JSON rusak!", 3)
         return false, "Format JSON rusak!"
+    end
+
+    -- 0. Restore posisi elemen UI mengambang (dilakukan sebelum widget dibuat)
+    if type(data.uiPositions) == "table" then
+        for key, p in pairs(data.uiPositions) do
+            if type(p) == "table" then
+                floatingPositions[key] = {
+                    xScale = tonumber(p.xScale) or 0,
+                    xOffset = tonumber(p.xOffset) or 0,
+                    yScale = tonumber(p.yScale) or 0,
+                    yOffset = tonumber(p.yOffset) or 0
+                }
+            end
+        end
+        for key, obj in pairs(trackedFloatingObjects) do
+            if obj and obj.Parent then
+                applyFloatingPosition(key, obj)
+            end
+        end
     end
 
     -- 1. Restore Teleport Position Slots (1 - 30)
@@ -497,8 +623,6 @@ local killAuraDelay = 0.5 -- Delay antar serangan Kill Aura
 local selectedFlingPlayerName = nil
 local spinBotSpeed = 30
 local autoClickDelay = 0.05
-local autoClickPositionMode = "bottom" -- "bottom", "center", "custom"
-local customClickCoords = nil
 local autoClickMarkerGui = nil
 local fovCircleDrawing = nil
 local fovCircleGui = nil
@@ -1414,6 +1538,7 @@ local function setFpsPingHUD(enabled)
         frame.Active = true
         frame.Parent = gui
         makeTouchDraggable(frame)
+        trackFloatingPosition("FpsHUD", frame)
 
         local corner = Instance.new("UICorner")
         corner.CornerRadius = UDim.new(0, 8)
@@ -1559,6 +1684,7 @@ local function setShiftlock(enabled)
             btn.Active = true
             btn.Parent = gui
             makeTouchDraggable(btn)
+            trackFloatingPosition("ShiftlockBtn", btn)
 
             local corner = Instance.new("UICorner")
             corner.CornerRadius = UDim.new(1, 0)
@@ -1752,6 +1878,7 @@ local function setupMobileToggleButton(rawWindow)
     btn.Active = true
     btn.Parent = gui
     makeTouchDraggable(btn)
+    trackFloatingPosition("MobileToggle", btn)
 
     local corner = Instance.new("UICorner")
     corner.CornerRadius = UDim.new(0, 23)
@@ -3656,13 +3783,20 @@ local function CreateUI()
         local parent = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
         gui.Parent = parent
 
-        local offsetX = ((slotId - 1) % 3) * 65 - 65
-        local offsetY = math.floor((slotId - 1) / 3) * 55
+        -- Layout grid 2 kolom x 5 baris, dtengahin di layar.
+        -- Sebelumnya jarak horizontal cuma 65px padahal lebar widget 180px,
+        -- jadi widget saling menumpuk dan yang bawah tidak bisa disentuh/digeser.
+        local widgetW = 180
+        local spacingX, spacingY = 188, 56
+        local col = (slotId - 1) % 2
+        local row = math.floor((slotId - 1) / 2)
+        local offsetX = -spacingX + col * spacingX + (spacingX - widgetW) / 2
+        local offsetY = -140 + row * spacingY
 
         local frame = Instance.new("Frame")
         frame.Name = "MainFrame"
-        frame.Size = UDim2.new(0, 180, 0, 48)
-        frame.Position = UDim2.new(0.5, -90 + offsetX, 0.75 - (offsetY / 1000), 0)
+        frame.Size = UDim2.new(0, widgetW, 0, 48)
+        frame.Position = UDim2.new(0.5, offsetX, 0.5, offsetY)
         frame.BackgroundColor3 = Color3.fromRGB(15, 18, 28)
         frame.BackgroundTransparency = 0.2
         frame.BorderSizePixel = 0
@@ -3690,10 +3824,7 @@ local function CreateUI()
         title.Font = Enum.Font.GothamBold
         title.TextSize = 10
         title.TextXAlignment = Enum.TextXAlignment.Left
-        title.Active = true
         title.Parent = frame
-        -- Geser widget lewat bagian judul (mendukung mouse & touch)
-        makeTouchDraggable(frame, title)
 
         local closeBtn = Instance.new("TextButton")
         closeBtn.Name = "CloseBtn"
@@ -3768,6 +3899,10 @@ local function CreateUI()
                 tpBtn.Text = "⚡ TP " .. slotId
             end
         end)
+
+        -- Seluruh badan widget bisa digeser (kecuali saat menekan tombol Save/TP/Close)
+        makeTouchDraggable(frame)
+        trackFloatingPosition("QuickTP_" .. slotId, frame)
 
         floatingTPWidgets[slotId] = gui
     end
