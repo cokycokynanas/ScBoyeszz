@@ -2851,11 +2851,16 @@ local function CreateUI()
 
         local foundCount = 0
         local maxItemsToTrack = 60
+        local descendants = Workspace:GetDescendants()
 
-        for _, desc in ipairs(Workspace:GetDescendants()) do
+        for i, desc in ipairs(descendants) do
+            if i % 250 == 0 then
+                task.wait()
+                if not flags.itemESP then return end
+            end
             if foundCount >= maxItemsToTrack then break end
 
-            if not desc:IsDescendantOf(Players) and not (LocalPlayer.Character and desc:IsDescendantOf(LocalPlayer.Character)) then
+            if not (LocalPlayer.Character and desc:IsDescendantOf(LocalPlayer.Character)) then
                 local itemType = nil
                 local icon = "📦"
                 local color = Color3.fromRGB(255, 200, 50)
@@ -3190,12 +3195,17 @@ local function CreateUI()
         end
     })
 
+    local lastItemUpdate = 0
     setConn("espRender", RunService.RenderStepped:Connect(function()
         if flags.playerESP or flags.highlightESP or flags.boxESP2D or flags.tracersESP then
             pcall(updateESP)
         end
         if flags.itemESP then
-            pcall(updateItemESP)
+            local now = tick()
+            if now - lastItemUpdate >= 0.15 then
+                lastItemUpdate = now
+                pcall(updateItemESP)
+            end
         end
     end))
 
@@ -3777,7 +3787,8 @@ local function CreateUI()
                     end
                 end
 
-                for _, v in ipairs(Workspace:GetDescendants()) do
+                for i, v in ipairs(Workspace:GetDescendants()) do
+                    if i % 300 == 0 then task.wait() end
                     if v:IsA("BasePart") then
                         v.Material = Enum.Material.SmoothPlastic
                         v.Reflectance = 0
