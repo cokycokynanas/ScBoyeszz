@@ -1954,6 +1954,9 @@ local function CreateUI()
         matchId = nil,
         moveIndex = 0,
         lastFen = nil,
+        lastSide = "w",
+        mySide = "auto", -- "auto", "w", "b"
+        detectedSide = nil,
         autoPlay = false,
         hintOnly = false,
         moveDelay = 0.8,
@@ -2038,12 +2041,35 @@ local function CreateUI()
         end)
     end
 
+    local function pieceToFenChar(p)
+        if type(p) == "table" then
+            local pType = tostring(p.type or p.piece or p.kind or p[1] or "p")
+            local pColor = tostring(p.color or p.side or p.team or p[2] or "w")
+            local ch = pType:sub(1,1)
+            if pType:lower() == "knight" then ch = "n" end
+            return (pColor:lower():sub(1,1) == "w") and ch:upper() or ch:lower()
+        end
+        local s = tostring(p)
+        if #s == 2 then
+            local colorChar = s:sub(1,1):lower()
+            local pieceChar = s:sub(2,2):lower()
+            if colorChar == "w" then
+                return pieceChar:upper()
+            elseif colorChar == "b" then
+                return pieceChar:lower()
+            end
+        elseif #s == 1 then
+            return s
+        end
+        return s
+    end
+
     local function buildFenFromState(st)
         if type(st) ~= "table" then return nil end
         if type(st.fen) == "string" and st.fen:find("/") then return st.fen end
         if type(st.FEN) == "string" and st.FEN:find("/") then return st.FEN end
 
-        local boardTbl = st.board or st.grid or st.squares or st.cells or st.pieces
+        local boardTbl = st.pos or st.board or st.grid or st.squares or st.cells or st.pieces
         if type(boardTbl) ~= "table" then
             for _, v in pairs(st) do
                 if type(v) == "table" and (#v == 8 or #v == 64 or v["a1"] or v["e2"]) then
@@ -2068,14 +2094,7 @@ local function CreateUI()
                     empty = empty + 1
                 else
                     if empty > 0 then rowStr = rowStr .. tostring(empty); empty = 0 end
-                    if type(p) == "table" then
-                        local pType = tostring(p.type or p.piece or p.kind or p[1] or "p")
-                        local pColor = tostring(p.color or p.side or p.team or p[2] or "w")
-                        local ch = pType:sub(1,1)
-                        if pType:lower() == "knight" then ch = "n" end
-                        p = (pColor:lower():sub(1,1) == "w") and ch:upper() or ch:lower()
-                    end
-                    rowStr = rowStr .. tostring(p)
+                    rowStr = rowStr .. pieceToFenChar(p)
                 end
             end
             if empty > 0 then rowStr = rowStr .. tostring(empty) end
@@ -2084,7 +2103,62 @@ local function CreateUI()
         local side = (st.side == "b" or st.side == "black") and "b" or "w"
         local rights = (type(st.rights) == "string" and st.rights ~= "") and st.rights or "-"
         local ep = (type(st.ep) == "string" and st.ep ~= "") and st.ep or "-"
-        return table.concat(fenRows, "/") .. " " .. side .. " " .. rights .. " " .. ep .. " " .. tostring(st.half or 0) .. " " .. tostring(st.full or 1)
+        local fullmove = st.full or (math.floor((tonumber(st.ply) or 0) / 2) + 1)
+        return table.concat(fenRows, "/") .. " " .. side .. " " .. rights .. " " .. ep .. " " .. tostring(st.half or 0) .. " " .. tostring(fullmove)
+    end
+
+    local function processPhonkChessTurn()
+        if not chessState.lastFen or (not chessState.autoPlay and not chessState.hintOnly) then return end
+        local remote = ReplicatedStorage:FindFirstChild("ChessBattle")
+        if not remote then return end
+
+        local activeMySide = chessState.mySide
+        if activeMySide == "auto" then
+            activeMySide = chessState.detectedSide or chessState.lastSide
+        end
+        if chessState.autoPlay and activeMySide ~= chessState.lastSide then
+            return
+        end
+
+        local fenSnapshot = chessState.lastFen
+        local plySnapshot = chessState.moveIndex
+        local matchSnapshot = chessState.matchId
+
+        task.spawn(function()
+            local best = getStockfishBestMove(fenSnapshot)
+            if best then
+                local fromSq = best:sub(1, 2)
+                local toSq = best:sub(3, 4)
+                if chessState.hintOnly then
+                    showPhonkHintBanner("💡 Best: " .. fromSq .. " ➔ " .. toSq, 5)
+                end
+                if chessState.autoPlay and matchSnapshot ~= nil and chessState.lastFen == fenSnapshot then
+                    task.wait(chessState.moveDelay)
+                    if chessState.autoPlay and chessState.lastFen == fenSnapshot then
+                        remote:FireServer("move", matchSnapshot, plySnapshot, fromSq, toSq)
+                    end
+                end
+            end
+        end)
+    end
+
+    local function detectMySideFromMatchTable(d)
+        local uid = LocalPlayer.UserId
+        local uname = LocalPlayer.Name
+        local function isMe(val)
+            if val == uid or val == uname then return true end
+            if type(val) == "table" then
+                if val.id == uid or val.userId == uid or val.user == uname or val.name == uname or val.player == LocalPlayer then
+                    return true
+                end
+            end
+            return false
+        end
+        if isMe(d.a) then
+            chessState.detectedSide = "w"
+        elseif isMe(d.b) then
+            chessState.detectedSide = "b"
+        end
     end
 
     local function initPhonkChessListener()
@@ -2102,21 +2176,29 @@ local function CreateUI()
             if type(args[2]) == "table" and args[2].state then
                 local d = args[2]
                 if d.id ~= nil then chessState.matchId = d.id end
+                detectMySideFromMatchTable(d)
                 local st = d.state
                 local parsedFen = buildFenFromState(st)
                 if parsedFen then
                     chessState.lastFen = parsedFen
                     gotStateUpdate = true
                 end
-                if st.ply or st.turn or st.moveIndex or st.half then
-                    chessState.moveIndex = st.ply or st.turn or st.moveIndex or chessState.moveIndex
+                if st.side then
+                    chessState.lastSide = (st.side == "b" or st.side == "black") and "b" or "w"
+                end
+                if st.ply ~= nil then
+                    chessState.moveIndex = st.ply
+                elseif st.turn ~= nil then
+                    chessState.moveIndex = st.turn
+                elseif st.moveIndex ~= nil then
+                    chessState.moveIndex = st.moveIndex
                 end
 
                 local ks = {}
                 for k, v in pairs(st) do
                     table.insert(ks, tostring(k) .. "=" .. type(v))
                 end
-                chessState.lastDebug = "act=" .. action .. " id=" .. tostring(d.id) .. " st:[" .. table.concat(ks, ",") .. "]"
+                chessState.lastDebug = "act=" .. action .. " id=" .. tostring(d.id) .. " side=" .. tostring(chessState.lastSide) .. " my=" .. tostring(chessState.detectedSide)
             else
                 local okJson, jsonStr = pcall(function() return HttpService:JSONEncode(args) end)
                 if okJson and jsonStr then
@@ -2139,22 +2221,8 @@ local function CreateUI()
                 end
             end
 
-            if gotStateUpdate and chessState.lastFen and (chessState.autoPlay or chessState.hintOnly) then
-                task.spawn(function()
-                    local best = getStockfishBestMove(chessState.lastFen)
-                    if best then
-                        local fromSq = best:sub(1, 2)
-                        local toSq = best:sub(3, 4)
-                        if chessState.hintOnly then
-                            showPhonkHintBanner("💡 Best: " .. fromSq .. " ➔ " .. toSq, 5)
-                        end
-                        if chessState.autoPlay and chessState.matchId ~= nil then
-                            task.wait(chessState.moveDelay)
-                            chessState.moveIndex = (chessState.moveIndex or 0) + 1
-                            remote:FireServer("move", chessState.matchId, chessState.moveIndex, fromSq, toSq)
-                        end
-                    end
-                end)
+            if gotStateUpdate then
+                processPhonkChessTurn()
             end
         end))
     end
@@ -2166,6 +2234,7 @@ local function CreateUI()
             chessState.autoPlay = enabled
             if enabled then
                 initPhonkChessListener()
+                processPhonkChessTurn()
             end
         end
     })
@@ -2177,6 +2246,24 @@ local function CreateUI()
             chessState.hintOnly = enabled
             if enabled then
                 initPhonkChessListener()
+                processPhonkChessTurn()
+            end
+        end
+    })
+
+    GameTab:CreateDropdown({
+        Name = "Main Sebagai Warna",
+        Options = {"Auto Detect", "Putih (White)", "Hitam (Black)"},
+        CurrentOption = {"Auto Detect"},
+        MultipleOptions = false,
+        Callback = function(opt)
+            local chosen = (typeof(opt) == "table" and opt[1]) or opt
+            if chosen == "Putih (White)" then
+                chessState.mySide = "w"
+            elseif chosen == "Hitam (Black)" then
+                chessState.mySide = "b"
+            else
+                chessState.mySide = "auto"
             end
         end
     })
