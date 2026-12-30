@@ -2002,7 +2002,12 @@ local function CreateUI()
         setConn("phonkChessClient", remote.OnClientEvent:Connect(function(...)
             local args = {...}
             local action = tostring(args[1] or "")
-            chessState.lastDebug = action .. " | " .. tostring(args[2] or "") .. " | " .. tostring(args[3] or "")
+            local okJson, jsonStr = pcall(function() return HttpService:JSONEncode(args) end)
+            if okJson and jsonStr then
+                chessState.lastDebug = jsonStr:sub(1, 220)
+            else
+                chessState.lastDebug = action .. " | " .. tostring(args[2] or "") .. " | " .. tostring(args[3] or "")
+            end
             print("[PhonkChess OnClientEvent]", chessState.lastDebug)
 
             for i, v in ipairs(args) do
