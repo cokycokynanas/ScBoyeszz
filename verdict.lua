@@ -2002,16 +2002,45 @@ local function CreateUI()
         setConn("phonkChessClient", remote.OnClientEvent:Connect(function(...)
             local args = {...}
             local action = tostring(args[1] or "")
-            if action == "move" and type(args[2]) == "table" then
-                local k2 = {}
-                for k, _ in pairs(args[2]) do table.insert(k2, tostring(k)) end
-                local ks = {}
-                if type(args[2].state) == "table" then
-                    for k, v in pairs(args[2].state) do
+            if (action == "move" or action == "start" or action == "state" or action == "sync") and type(args[2]) == "table" then
+                local d = args[2]
+                if d.id then chessState.matchId = d.id end
+                if type(d.state) == "table" then
+                    local st = d.state
+                    if st.fen and type(st.fen) == "string" then
+                        chessState.lastFen = st.fen
+                    elseif st.FEN and type(st.FEN) == "string" then
+                        chessState.lastFen = st.FEN
+                    elseif type(st.board) == "table" then
+                        -- Konversi board 8x8 atau 1..64 ke FEN
+                        local fenRows = {}
+                        for r = 8, 1, -1 do
+                            local rowStr = ""
+                            local empty = 0
+                            for c = 1, 8 do
+                                local p = (type(st.board[r]) == "table" and st.board[r][c]) or st.board[(8 - r) * 8 + c]
+                                if not p or p == "" or p == "." then
+                                    empty = empty + 1
+                                else
+                                    if empty > 0 then rowStr = rowStr .. tostring(empty); empty = 0 end
+                                    rowStr = rowStr .. tostring(p)
+                                end
+                            end
+                            if empty > 0 then rowStr = rowStr .. tostring(empty) end
+                            table.insert(fenRows, rowStr)
+                        end
+                        local side = (st.side == "b" or st.side == "black") and "b" or "w"
+                        local rights = (type(st.rights) == "string" and st.rights ~= "") and st.rights or "-"
+                        local ep = (type(st.ep) == "string" and st.ep ~= "") and st.ep or "-"
+                        chessState.lastFen = table.concat(fenRows, "/") .. " " .. side .. " " .. rights .. " " .. ep .. " " .. tostring(st.half or 0) .. " " .. tostring(st.full or 1)
+                    end
+
+                    local ks = {}
+                    for k, v in pairs(st) do
                         table.insert(ks, tostring(k) .. "=" .. type(v))
                     end
+                    chessState.lastDebug = "id=" .. tostring(d.id) .. " state:[" .. table.concat(ks, ",") .. "]"
                 end
-                chessState.lastDebug = "k2:[" .. table.concat(k2, ",") .. "] state:[" .. table.concat(ks, ",") .. "]"
             else
                 local okJson, jsonStr = pcall(function() return HttpService:JSONEncode(args) end)
                 if okJson and jsonStr then
