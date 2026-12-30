@@ -1959,18 +1959,79 @@ local function CreateUI()
         detectedSide = nil,
         autoPlay = false,
         hintOnly = false,
+        boardHighlight = false,
+        humanizer = false,
+        depth = 12,
         moveDelay = 0.8,
         hooked = false,
+        squareCache = nil,
+        activeHighlights = {},
         lastDebug = "Belum ada data match",
         lastStockfish = "Belum jalan"
     }
 
+    local function clearBoardHighlights()
+        for _, obj in ipairs(chessState.activeHighlights) do
+            pcall(function()
+                if obj and obj.Parent then obj:Destroy() end
+            end)
+        end
+        chessState.activeHighlights = {}
+    end
+
+    local function findChessSquareObj(sqName)
+        if not sqName then return nil end
+        if chessState.squareCache and chessState.squareCache[sqName] and chessState.squareCache[sqName].Parent then
+            return chessState.squareCache[sqName]
+        end
+        local pGui = LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if not pGui then return nil end
+        local cache = {}
+        local count = 0
+        for _, desc in ipairs(pGui:GetDescendants()) do
+            if desc:IsA("GuiObject") and desc.Name:match("^[a-h][1-8]$") then
+                cache[desc.Name] = desc
+                count = count + 1
+            end
+        end
+        if count >= 16 then
+            chessState.squareCache = cache
+            return cache[sqName]
+        end
+        return nil
+    end
+
+    local function highlightChessSquares(fromSq, toSq)
+        clearBoardHighlights()
+        if not chessState.boardHighlight then return end
+        local function addHighlight(sqName, fillColor, strokeColor)
+            local target = findChessSquareObj(sqName)
+            if not target then return end
+            local frame = Instance.new("Frame")
+            frame.Name = "PhonkBestHighlight"
+            frame.Size = UDim2.new(1, 0, 1, 0)
+            frame.BackgroundColor3 = fillColor
+            frame.BackgroundTransparency = 0.55
+            frame.BorderSizePixel = 0
+            frame.ZIndex = (target.ZIndex or 1) + 5
+            frame.Parent = target
+            local stroke = Instance.new("UIStroke")
+            stroke.Color = strokeColor
+            stroke.Thickness = 2.5
+            stroke.Parent = frame
+            table.insert(chessState.activeHighlights, frame)
+        end
+        addHighlight(fromSq, Color3.fromRGB(255, 215, 0), Color3.fromRGB(255, 240, 100))
+        addHighlight(toSq, Color3.fromRGB(0, 255, 130), Color3.fromRGB(120, 255, 180))
+    end
+
     local function getStockfishBestMove(fen)
         if not fen or fen == "" then
             chessState.lastStockfish = "FEN kosong"
-            return nil
+            return nil, nil
         end
-        local url = "https://stockfish.online/api/s/v2.php?fen=" .. HttpService:UrlEncode(fen) .. "&depth=12"
+        local d = math.clamp(math.floor(tonumber(chessState.depth) or 12), 1, 15)
+        local url = "https://stockfish.online/api/s/v2.php?fen=" .. HttpService:UrlEncode(fen) .. "&depth=" .. tostring(d)
         local req = (syn and syn.request) or http_request or request
         local raw = nil
         if req then
@@ -1996,10 +2057,10 @@ local function CreateUI()
             local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
             if ok and data then
                 if data.success and data.bestmove then
-                    local mv = tostring(data.bestmove):match("bestmove%s+([a-h][1-8][a-h][1-8])")
-                        or tostring(data.bestmove):match("^([a-h][1-8][a-h][1-8])")
-                    chessState.lastStockfish = "OK: " .. tostring(mv)
-                    return mv
+                    local mv = tostring(data.bestmove):match("bestmove%s+([a-h][1-8][a-h][1-8][qrbnQRBN]?)")
+                        or tostring(data.bestmove):match("^([a-h][1-8][a-h][1-8][qrbnQRBN]?)")
+                    chessState.lastStockfish = "OK (D" .. tostring(d) .. "): " .. tostring(mv)
+                    return mv, data.mate
                 else
                     chessState.lastStockfish = "SF err: " .. tostring(data.data or raw):sub(1, 80)
                 end
@@ -2007,7 +2068,7 @@ local function CreateUI()
                 chessState.lastStockfish = "JSON err: " .. tostring(raw):sub(1, 80)
             end
         end
-        return nil
+        return nil, nil
     end
 
     local function showPhonkHintBanner(text, duration)
@@ -2020,13 +2081,16 @@ local function CreateUI()
         sg.ResetOnSpawn = false
         sg.Parent = parent
         local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(0, 260, 0, 38)
-        lbl.Position = UDim2.new(0.5, -130, 0.08, 0)
+        lbl.Size = UDim2.new(0, 200, 0, 48)
+        lbl.Position = UDim2.new(0, 12, 0.22, 0) -- Ditaruh di pinggir kiri layar
         lbl.BackgroundColor3 = Color3.fromRGB(15, 25, 45)
         lbl.BackgroundTransparency = 0.15
         lbl.TextColor3 = Color3.fromRGB(0, 255, 160)
         lbl.Font = Enum.Font.GothamBold
-        lbl.TextSize = 15
+        lbl.TextSize = 13
+        lbl.TextWrapped = true
+        lbl.Active = true
+        lbl.Draggable = true
         lbl.Text = text
         lbl.Parent = sg
         local corner = Instance.new("UICorner")
@@ -2108,7 +2172,7 @@ local function CreateUI()
     end
 
     local function processPhonkChessTurn()
-        if not chessState.lastFen or (not chessState.autoPlay and not chessState.hintOnly) then return end
+        if not chessState.lastFen or (not chessState.autoPlay and not chessState.hintOnly and not chessState.boardHighlight) then return end
         local remote = ReplicatedStorage:FindFirstChild("ChessBattle")
         if not remote then return end
 
@@ -2116,8 +2180,9 @@ local function CreateUI()
         if activeMySide == "auto" then
             activeMySide = chessState.detectedSide or chessState.lastSide
         end
-        if chessState.autoPlay and activeMySide ~= chessState.lastSide then
-            return
+        if activeMySide ~= chessState.lastSide then
+            if chessState.boardHighlight then clearBoardHighlights() end
+            if chessState.autoPlay then return end
         end
 
         local fenSnapshot = chessState.lastFen
@@ -2125,17 +2190,45 @@ local function CreateUI()
         local matchSnapshot = chessState.matchId
 
         task.spawn(function()
-            local best = getStockfishBestMove(fenSnapshot)
+            local best, mateVal = getStockfishBestMove(fenSnapshot)
             if best then
                 local fromSq = best:sub(1, 2)
                 local toSq = best:sub(3, 4)
-                if chessState.hintOnly then
-                    showPhonkHintBanner("💡 Best: " .. fromSq .. " ➔ " .. toSq, 5)
+                local promo = (#best >= 5) and best:sub(5, 5):lower() or nil
+
+                if chessState.boardHighlight and chessState.lastFen == fenSnapshot then
+                    highlightChessSquares(fromSq, toSq)
                 end
-                if chessState.autoPlay and matchSnapshot ~= nil and chessState.lastFen == fenSnapshot then
-                    task.wait(chessState.moveDelay)
+
+                if chessState.hintOnly then
+                    local bannerText = "💡 Best: " .. fromSq .. " ➔ " .. toSq
+                    if promo then
+                        bannerText = bannerText .. " (👑" .. promo:upper() .. ")"
+                    end
+                    local mateNum = tonumber(mateVal)
+                    if mateNum then
+                        if mateNum > 0 then
+                            bannerText = bannerText .. "\n🔥 Mate dlm " .. tostring(mateNum) .. " langkah!"
+                        elseif mateNum < 0 then
+                            bannerText = bannerText .. "\n⚠️ Awas Mate dlm " .. tostring(math.abs(mateNum))
+                        end
+                    end
+                    showPhonkHintBanner(bannerText, 5)
+                end
+
+                if chessState.autoPlay and matchSnapshot ~= nil and chessState.lastFen == fenSnapshot and activeMySide == chessState.lastSide then
+                    local waitTime = chessState.moveDelay or 0.8
+                    if chessState.humanizer then
+                        waitTime = math.max(0.25, waitTime * (0.65 + math.random() * 1.05))
+                    end
+                    task.wait(waitTime)
                     if chessState.autoPlay and chessState.lastFen == fenSnapshot then
-                        remote:FireServer("move", matchSnapshot, plySnapshot, fromSq, toSq)
+                        if promo then
+                            remote:FireServer("move", matchSnapshot, plySnapshot, fromSq, toSq, promo)
+                        else
+                            remote:FireServer("move", matchSnapshot, plySnapshot, fromSq, toSq)
+                        end
+                        clearBoardHighlights()
                     end
                 end
             end
@@ -2240,7 +2333,7 @@ local function CreateUI()
     })
 
     GameTab:CreateToggle({
-        Name = "💡 Best Move Hint (Notifikasi Langkah)",
+        Name = "💡 Best Move Hint (Banner Pinggir + Mate Info)",
         CurrentValue = false,
         Callback = function(enabled)
             chessState.hintOnly = enabled
@@ -2248,6 +2341,39 @@ local function CreateUI()
                 initPhonkChessListener()
                 processPhonkChessTurn()
             end
+        end
+    })
+
+    GameTab:CreateToggle({
+        Name = "🟩 Highlight Kotak Langkah (Langsung di Papan)",
+        CurrentValue = false,
+        Callback = function(enabled)
+            chessState.boardHighlight = enabled
+            if enabled then
+                initPhonkChessListener()
+                processPhonkChessTurn()
+            else
+                clearBoardHighlights()
+            end
+        end
+    })
+
+    GameTab:CreateToggle({
+        Name = "🤖 Mode Humanizer (Delay Acak Anti-Curiga)",
+        CurrentValue = false,
+        Callback = function(enabled)
+            chessState.humanizer = enabled
+        end
+    })
+
+    GameTab:CreateSlider({
+        Name = "🧠 Kekuatan Stockfish (Depth 1 - 15)",
+        Range = {1, 15},
+        Increment = 1,
+        Suffix = " depth",
+        CurrentValue = 12,
+        Callback = function(val)
+            chessState.depth = math.clamp(math.floor(tonumber(val) or 12), 1, 15)
         end
     })
 
