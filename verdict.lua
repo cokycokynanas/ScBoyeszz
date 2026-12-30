@@ -1908,197 +1908,34 @@ local function setupMobileToggleButton(rawWindow)
     end)
 end
 
-local function wrapWindTab(rawTab)
-    local wrapper = {}
-    wrapper._rawTab = rawTab
-
-    function wrapper:CreateSection(title)
-        return rawTab:Section({
-            Title = title or "",
-            TextXAlignment = "Left",
-            TextSize = 15,
-        })
-    end
-
-    function wrapper:CreateButton(opts)
-        return rawTab:Button({
-            Title = opts.Name or opts.Title or "Button",
-            Desc = opts.Description or "",
-            Callback = opts.Callback or function() end
-        })
-    end
-
-    function wrapper:CreateToggle(opts)
-        local defaultVal = false
-        if opts.CurrentValue ~= nil then
-            defaultVal = opts.CurrentValue
-        elseif opts.Default ~= nil then
-            defaultVal = opts.Default
-        end
-
-        local cb = opts.Callback or function() end
-        local toggleObj
-        toggleObj = rawTab:Toggle({
-            Title = opts.Name or opts.Title or "Toggle",
-            Desc = opts.Description or "",
-            Value = defaultVal,
-            Callback = function(state)
-                if toggleObj then
-                    toggleObj.CurrentValue = state
-                end
-                cb(state)
-            end
-        })
-
-        toggleObj.CurrentValue = defaultVal
-        local origSet = toggleObj.Set
-        function toggleObj:Set(val)
-            self.CurrentValue = val
-            if origSet then
-                pcall(origSet, self, val)
-            end
-        end
-
-        return toggleObj
-    end
-
-    function wrapper:CreateSlider(opts)
-        local minVal = (opts.Range and opts.Range[1]) or opts.Min or 0
-        local maxVal = (opts.Range and opts.Range[2]) or opts.Max or 100
-        local inc = opts.Increment or 1
-        local defaultVal = opts.CurrentValue or opts.Default or minVal
-        local cb = opts.Callback or function() end
-
-        local sliderObj
-        sliderObj = rawTab:Slider({
-            Title = opts.Name or opts.Title or "Slider",
-            Step = inc,
-            Value = {
-                Min = minVal,
-                Max = maxVal,
-                Default = defaultVal,
-            },
-            Callback = function(val)
-                if sliderObj then
-                    sliderObj.CurrentValue = val
-                end
-                cb(val)
-            end
-        })
-
-        sliderObj.CurrentValue = defaultVal
-        local origSet = sliderObj.Set
-        function sliderObj:Set(val)
-            self.CurrentValue = val
-            if origSet then
-                pcall(origSet, self, val)
-            end
-        end
-
-        return sliderObj
-    end
-
-    function wrapper:CreateDropdown(opts)
-        local defaultVal = opts.CurrentOption
-        if type(defaultVal) == "table" then
-            defaultVal = defaultVal[1]
-        end
-        local values = opts.Options or opts.Values or {}
-        local cb = opts.Callback or function() end
-
-        local ddObj
-        ddObj = rawTab:Dropdown({
-            Title = opts.Name or opts.Title or "Dropdown",
-            Values = values,
-            Value = defaultVal,
-            Multi = opts.MultipleOptions or opts.Multi or false,
-            AllowNone = true,
-            Callback = function(option)
-                if ddObj then
-                    ddObj.CurrentOption = option
-                end
-                cb(option)
-            end
-        })
-
-        ddObj.CurrentOption = defaultVal
-        local origSelect = ddObj.Select
-        function ddObj:Set(val)
-            local chosen = (type(val) == "table" and val[1]) or val
-            self.CurrentOption = chosen
-            if origSelect then
-                pcall(origSelect, self, chosen)
-            end
-        end
-        local origRefresh = ddObj.Refresh
-        function ddObj:Refresh(newValues, clear)
-            if origRefresh then
-                pcall(origRefresh, self, newValues)
-            end
-            if clear and #newValues > 0 then
-                self:Set(newValues[1])
-            end
-        end
-
-        return ddObj
-    end
-
-    function wrapper:CreateInput(opts)
-        return rawTab:Input({
-            Title = opts.Name or opts.Title or "Input",
-            Value = opts.CurrentValue or opts.Default or "",
-            Placeholder = opts.PlaceholderText or opts.Placeholder or "",
-            Callback = opts.Callback or function() end
-        })
-    end
-
-    function wrapper:CreateParagraph(opts)
-        return rawTab:Paragraph({
-            Title = opts.Title or opts.Name or "",
-            Desc = opts.Content or ""
-        })
-    end
-
-    return wrapper
-end
-
 local function CreateUI()
-    -- Load WindUI (Ringan & Mobile Friendly)
-    local success, wui = pcall(function()
-        return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+    -- Load Rayfield
+    local success, rf = pcall(function()
+        return loadstring(game:HttpGet("https://raw.githubusercontent.com/cokycokynanas/ScBoyeszz/refs/heads/main/rf.lua"))()
     end)
-    if not success or not wui then
-        warn("[Boyesz Tonz] Failed to load WindUI library")
+    if not success or not rf then
+        success, rf = pcall(function()
+            return loadstring(game:HttpGet("https://sirius.menu/rayfield"))()
+        end)
+    end
+    if not success or not rf then
+        warn("[Boyesz Tonz] Failed to load Rayfield UI library")
         return
     end
-    Fluent = wui
-    Rayfield = wui -- Compatibility alias
+    Rayfield = rf
 
-    -- Create Window with WindUI
-    local rawWindow = wui:CreateWindow({
-        Title = "Boyesz Tonz Tools",
-        Icon = "zap",
-        Author = "v2 · By Boyeszz Tonz ♡",
-        Folder = "BoyeszTonz_WindUI",
-        Size = UDim2.fromOffset(560, 420),
-        Transparent = true,
-        Theme = "Dark",
-        SideBarWidth = 170,
-        HasOutline = true,
+    -- Create Window
+    local Window = Rayfield:CreateWindow({
+        Name = "Boyesz Tonz Tools",
+        LoadingTitle = "⚡ Boyesz Tonz Tools ⚡",
+        LoadingSubtitle = "v2 · By Boyeszz Tonz ♡",
+        ConfigurationSaving = { Enabled = false },
+        KeySystem = false,
+        Theme = "DarkBlue",
+        DisableBuildWarnings = true,
+        DisableRayfieldPrompts = true,
     })
-    windows.Window = rawWindow
-
-    local Window = {}
-    function Window:CreateTab(title, icon)
-        local iconName = icon
-        if icon == "sword" then iconName = "swords" end
-        local rawTab = rawWindow:Tab({
-            Title = title,
-            Icon = iconName,
-            Locked = false,
-        })
-        return wrapWindTab(rawTab)
-    end
+    windows.Window = Window
 
     -- 1. MAIN TAB (Karakter & Fisik)
     local Main = Window:CreateTab("Main", "shield")
@@ -4423,32 +4260,11 @@ local function CreateUI()
         end
     })
 
-    ConfigTab:CreateSection("WindUI Theme & Interface")
-    ConfigTab:CreateDropdown({
-        Name = "Pilih Tema WindUI",
-        Options = {"Dark", "Light", "Rose", "Plant", "Red", "Indigo", "Sky", "Violet", "Amber", "Emerald"},
-        CurrentOption = {"Dark"},
-        Callback = function(theme)
-            local chosen = (type(theme) == "table" and theme[1]) or theme
-            if Fluent and Fluent.SetTheme then
-                pcall(function() Fluent:SetTheme(chosen) end)
-            end
-        end
-    })
-
     ConfigTab:CreateSection("Panduan Database & Backup")
     ConfigTab:CreateParagraph({
         Title = "Info Penyimpanan",
         Content = "File config disimpan di folder: 'BoyeszTonz_Config/' dalam format JSON.\nMenyimpan status toggle fitur, slider, 30 slot teleport, dan floating teleport widget yang sedang aktif."
     })
-
-    -- Select first tab (Main)
-    pcall(function()
-        rawWindow:SelectTab(1)
-    end)
-
-    -- Setup draggable floating toggle button for mobile
-    setupMobileToggleButton(rawWindow)
 
     -- Auto-load check on initial startup
     task.spawn(function()
