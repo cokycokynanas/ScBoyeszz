@@ -1993,6 +1993,86 @@ local function CreateUI()
         return nil
     end
 
+    local function showPhonkHintBanner(text, duration)
+        local parent = (gethui and gethui()) or LocalPlayer:FindFirstChildOfClass("PlayerGui")
+        if not parent then return end
+        local old = parent:FindFirstChild("PhonkChessHintGui")
+        if old then old:Destroy() end
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "PhonkChessHintGui"
+        sg.ResetOnSpawn = false
+        sg.Parent = parent
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(0, 260, 0, 38)
+        lbl.Position = UDim2.new(0.5, -130, 0.08, 0)
+        lbl.BackgroundColor3 = Color3.fromRGB(15, 25, 45)
+        lbl.BackgroundTransparency = 0.15
+        lbl.TextColor3 = Color3.fromRGB(0, 255, 160)
+        lbl.Font = Enum.Font.GothamBold
+        lbl.TextSize = 15
+        lbl.Text = text
+        lbl.Parent = sg
+        local corner = Instance.new("UICorner")
+        corner.CornerRadius = UDim.new(0, 8)
+        corner.Parent = lbl
+        local stroke = Instance.new("UIStroke")
+        stroke.Color = Color3.fromRGB(0, 200, 255)
+        stroke.Thickness = 1.5
+        stroke.Parent = lbl
+        task.delay(duration or 5, function()
+            if sg and sg.Parent then sg:Destroy() end
+        end)
+    end
+
+    local function buildFenFromState(st)
+        if type(st) ~= "table" then return nil end
+        if type(st.fen) == "string" and st.fen:find("/") then return st.fen end
+        if type(st.FEN) == "string" and st.FEN:find("/") then return st.FEN end
+
+        local boardTbl = st.board or st.grid or st.squares or st.cells or st.pieces
+        if type(boardTbl) ~= "table" then
+            for _, v in pairs(st) do
+                if type(v) == "table" and (#v == 8 or #v == 64 or v["a1"] or v["e2"]) then
+                    boardTbl = v
+                    break
+                end
+            end
+        end
+        if type(boardTbl) ~= "table" then return nil end
+
+        local files = {"a","b","c","d","e","f","g","h"}
+        local fenRows = {}
+        for r = 8, 1, -1 do
+            local rowStr = ""
+            local empty = 0
+            for c = 1, 8 do
+                local sq = files[c] .. tostring(r)
+                local p = boardTbl[sq]
+                    or (type(boardTbl[r]) == "table" and boardTbl[r][c])
+                    or boardTbl[(8 - r) * 8 + c]
+                if not p or p == "" or p == "." or p == false or p == 0 then
+                    empty = empty + 1
+                else
+                    if empty > 0 then rowStr = rowStr .. tostring(empty); empty = 0 end
+                    if type(p) == "table" then
+                        local pType = tostring(p.type or p.piece or p.kind or p[1] or "p")
+                        local pColor = tostring(p.color or p.side or p.team or p[2] or "w")
+                        local ch = pType:sub(1,1)
+                        if pType:lower() == "knight" then ch = "n" end
+                        p = (pColor:lower():sub(1,1) == "w") and ch:upper() or ch:lower()
+                    end
+                    rowStr = rowStr .. tostring(p)
+                end
+            end
+            if empty > 0 then rowStr = rowStr .. tostring(empty) end
+            table.insert(fenRows, rowStr)
+        end
+        local side = (st.side == "b" or st.side == "black") and "b" or "w"
+        local rights = (type(st.rights) == "string" and st.rights ~= "") and st.rights or "-"
+        local ep = (type(st.ep) == "string" and st.ep ~= "") and st.ep or "-"
+        return table.concat(fenRows, "/") .. " " .. side .. " " .. rights .. " " .. ep .. " " .. tostring(st.half or 0) .. " " .. tostring(st.full or 1)
+    end
+
     local function initPhonkChessListener()
         if chessState.hooked then return end
         local remote = ReplicatedStorage:FindFirstChild("ChessBattle")
@@ -2002,49 +2082,27 @@ local function CreateUI()
         setConn("phonkChessClient", remote.OnClientEvent:Connect(function(...)
             local args = {...}
             local action = tostring(args[1] or "")
-            if (action == "move" or action == "start" or action == "state" or action == "sync") and type(args[2]) == "table" then
+            if type(args[2]) == "table" and args[2].state then
                 local d = args[2]
-                if d.id then chessState.matchId = d.id end
-                if type(d.state) == "table" then
-                    local st = d.state
-                    if st.fen and type(st.fen) == "string" then
-                        chessState.lastFen = st.fen
-                    elseif st.FEN and type(st.FEN) == "string" then
-                        chessState.lastFen = st.FEN
-                    elseif type(st.board) == "table" then
-                        -- Konversi board 8x8 atau 1..64 ke FEN
-                        local fenRows = {}
-                        for r = 8, 1, -1 do
-                            local rowStr = ""
-                            local empty = 0
-                            for c = 1, 8 do
-                                local p = (type(st.board[r]) == "table" and st.board[r][c]) or st.board[(8 - r) * 8 + c]
-                                if not p or p == "" or p == "." then
-                                    empty = empty + 1
-                                else
-                                    if empty > 0 then rowStr = rowStr .. tostring(empty); empty = 0 end
-                                    rowStr = rowStr .. tostring(p)
-                                end
-                            end
-                            if empty > 0 then rowStr = rowStr .. tostring(empty) end
-                            table.insert(fenRows, rowStr)
-                        end
-                        local side = (st.side == "b" or st.side == "black") and "b" or "w"
-                        local rights = (type(st.rights) == "string" and st.rights ~= "") and st.rights or "-"
-                        local ep = (type(st.ep) == "string" and st.ep ~= "") and st.ep or "-"
-                        chessState.lastFen = table.concat(fenRows, "/") .. " " .. side .. " " .. rights .. " " .. ep .. " " .. tostring(st.half or 0) .. " " .. tostring(st.full or 1)
-                    end
-
-                    local ks = {}
-                    for k, v in pairs(st) do
-                        table.insert(ks, tostring(k) .. "=" .. type(v))
-                    end
-                    chessState.lastDebug = "id=" .. tostring(d.id) .. " state:[" .. table.concat(ks, ",") .. "]"
+                if d.id ~= nil then chessState.matchId = d.id end
+                local st = d.state
+                local parsedFen = buildFenFromState(st)
+                if parsedFen then
+                    chessState.lastFen = parsedFen
                 end
+                if st.ply or st.turn or st.moveIndex or st.half then
+                    chessState.moveIndex = st.ply or st.turn or st.moveIndex or ((st.full and ((st.full - 1) * 2 + (st.side == "b" and 1 or 0))) or chessState.moveIndex)
+                end
+
+                local ks = {}
+                for k, v in pairs(st) do
+                    table.insert(ks, tostring(k) .. "=" .. type(v))
+                end
+                chessState.lastDebug = "act=" .. action .. " id=" .. tostring(d.id) .. " st:[" .. table.concat(ks, ",") .. "]"
             else
                 local okJson, jsonStr = pcall(function() return HttpService:JSONEncode(args) end)
                 if okJson and jsonStr then
-                    chessState.lastDebug = jsonStr:sub(1, 220)
+                    chessState.lastDebug = jsonStr:sub(1, 250)
                 else
                     chessState.lastDebug = action .. " | " .. tostring(args[2] or "") .. " | " .. tostring(args[3] or "")
                 end
@@ -2055,14 +2113,11 @@ local function CreateUI()
                 if type(v) == "number" and v < 0 and not chessState.matchId then
                     chessState.matchId = v
                 elseif type(v) == "string" and v:find("/") and v:find(" ") then
-                    -- Deteksi string FEN catur
                     chessState.lastFen = v
                 elseif type(v) == "table" then
-                    if v.matchId then chessState.matchId = v.matchId end
+                    if v.id ~= nil then chessState.matchId = v.id end
+                    if v.matchId ~= nil then chessState.matchId = v.matchId end
                     if v.fen then chessState.lastFen = v.fen end
-                    if v.moveIndex or v.turn or v.ply then
-                        chessState.moveIndex = v.moveIndex or v.turn or v.ply
-                    end
                 end
             end
 
@@ -2073,15 +2128,9 @@ local function CreateUI()
                         local fromSq = best:sub(1, 2)
                         local toSq = best:sub(3, 4)
                         if chessState.hintOnly then
-                            pcall(function()
-                                game:GetService("StarterGui"):SetCore("SendNotification", {
-                                    Title = "💡 Phonk Chess Hint",
-                                    Text = "Langkah Terbaik: " .. fromSq .. " ➔ " .. toSq,
-                                    Duration = 4
-                                })
-                            end)
+                            showPhonkHintBanner("💡 Best: " .. fromSq .. " ➔ " .. toSq, 5)
                         end
-                        if chessState.autoPlay and chessState.matchId then
+                        if chessState.autoPlay and chessState.matchId ~= nil then
                             task.wait(chessState.moveDelay)
                             chessState.moveIndex = (chessState.moveIndex or 0) + 1
                             remote:FireServer("move", chessState.matchId, chessState.moveIndex, fromSq, toSq)
@@ -2141,10 +2190,10 @@ local function CreateUI()
                 sg.ResetOnSpawn = false
                 sg.Parent = parent
                 local lbl = Instance.new("TextLabel")
-                lbl.Size = UDim2.new(0, 320, 0, 70)
-                lbl.Position = UDim2.new(0.5, -160, 0.15, 0)
+                lbl.Size = UDim2.new(0, 440, 0, 140)
+                lbl.Position = UDim2.new(0.5, -220, 0.12, 0)
                 lbl.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
-                lbl.BackgroundTransparency = 0.15
+                lbl.BackgroundTransparency = 0.12
                 lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
                 lbl.TextWrapped = true
                 lbl.TextSize = 13
