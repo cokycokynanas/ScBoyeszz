@@ -1958,11 +1958,15 @@ local function CreateUI()
         hintOnly = false,
         moveDelay = 0.8,
         hooked = false,
-        lastDebug = "Belum ada data match"
+        lastDebug = "Belum ada data match",
+        lastStockfish = "Belum jalan"
     }
 
     local function getStockfishBestMove(fen)
-        if not fen or fen == "" then return nil end
+        if not fen or fen == "" then
+            chessState.lastStockfish = "FEN kosong"
+            return nil
+        end
         local url = "https://stockfish.online/api/s/v2.php?fen=" .. HttpService:UrlEncode(fen) .. "&depth=12"
         local req = (syn and syn.request) or http_request or request
         local raw = nil
@@ -1972,22 +1976,32 @@ local function CreateUI()
             end)
             if ok and res and res.Body then
                 raw = res.Body
+            else
+                chessState.lastStockfish = "req gagal: " .. tostring(res)
             end
         else
             local ok, res = pcall(function()
                 return game:HttpGet(url)
             end)
-            if ok and res then raw = res end
+            if ok and res then
+                raw = res
+            else
+                chessState.lastStockfish = "HttpGet gagal: " .. tostring(res)
+            end
         end
         if raw then
             local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
-            if ok and data and data.success and data.bestmove then
-                -- format biasanya: "bestmove e2e4 ponder e7e5"
-                local mv = tostring(data.bestmove):match("bestmove%s+([a-h][1-8][a-h][1-8])")
-                if not mv then
-                    mv = tostring(data.bestmove):match("^([a-h][1-8][a-h][1-8])")
+            if ok and data then
+                if data.success and data.bestmove then
+                    local mv = tostring(data.bestmove):match("bestmove%s+([a-h][1-8][a-h][1-8])")
+                        or tostring(data.bestmove):match("^([a-h][1-8][a-h][1-8])")
+                    chessState.lastStockfish = "OK: " .. tostring(mv)
+                    return mv
+                else
+                    chessState.lastStockfish = "SF err: " .. tostring(data.data or raw):sub(1, 80)
                 end
-                return mv
+            else
+                chessState.lastStockfish = "JSON err: " .. tostring(raw):sub(1, 80)
             end
         end
         return nil
@@ -2082,6 +2096,9 @@ local function CreateUI()
         setConn("phonkChessClient", remote.OnClientEvent:Connect(function(...)
             local args = {...}
             local action = tostring(args[1] or "")
+            if action == "list" then return end
+
+            local gotStateUpdate = false
             if type(args[2]) == "table" and args[2].state then
                 local d = args[2]
                 if d.id ~= nil then chessState.matchId = d.id end
@@ -2089,9 +2106,10 @@ local function CreateUI()
                 local parsedFen = buildFenFromState(st)
                 if parsedFen then
                     chessState.lastFen = parsedFen
+                    gotStateUpdate = true
                 end
                 if st.ply or st.turn or st.moveIndex or st.half then
-                    chessState.moveIndex = st.ply or st.turn or st.moveIndex or ((st.full and ((st.full - 1) * 2 + (st.side == "b" and 1 or 0))) or chessState.moveIndex)
+                    chessState.moveIndex = st.ply or st.turn or st.moveIndex or chessState.moveIndex
                 end
 
                 local ks = {}
@@ -2102,26 +2120,26 @@ local function CreateUI()
             else
                 local okJson, jsonStr = pcall(function() return HttpService:JSONEncode(args) end)
                 if okJson and jsonStr then
-                    chessState.lastDebug = jsonStr:sub(1, 250)
+                    chessState.lastDebug = jsonStr:sub(1, 200)
                 else
                     chessState.lastDebug = action .. " | " .. tostring(args[2] or "") .. " | " .. tostring(args[3] or "")
                 end
             end
-            print("[PhonkChess OnClientEvent]", chessState.lastDebug)
 
             for i, v in ipairs(args) do
                 if type(v) == "number" and v < 0 and not chessState.matchId then
                     chessState.matchId = v
                 elseif type(v) == "string" and v:find("/") and v:find(" ") then
                     chessState.lastFen = v
+                    gotStateUpdate = true
                 elseif type(v) == "table" then
                     if v.id ~= nil then chessState.matchId = v.id end
                     if v.matchId ~= nil then chessState.matchId = v.matchId end
-                    if v.fen then chessState.lastFen = v.fen end
+                    if v.fen then chessState.lastFen = v.fen; gotStateUpdate = true end
                 end
             end
 
-            if chessState.lastFen and (chessState.autoPlay or chessState.hintOnly) then
+            if gotStateUpdate and chessState.lastFen and (chessState.autoPlay or chessState.hintOnly) then
                 task.spawn(function()
                     local best = getStockfishBestMove(chessState.lastFen)
                     if best then
@@ -2179,7 +2197,11 @@ local function CreateUI()
         Callback = function()
             initPhonkChessListener()
             local remote = ReplicatedStorage:FindFirstChild("ChessBattle")
-            local msg = "Remote: " .. (remote and "ADA" or "TIDAK ADA") .. " | MatchID: " .. tostring(chessState.matchId) .. " | FEN: " .. tostring(chessState.lastFen ~= nil) .. "\nLast: " .. tostring(chessState.lastDebug)
+            local msg = "ID: " .. tostring(chessState.matchId)
+                .. " | MoveIdx: " .. tostring(chessState.moveIndex)
+                .. "\nSF: " .. tostring(chessState.lastStockfish)
+                .. "\nFEN: " .. tostring(chessState.lastFen)
+                .. "\nDbg: " .. tostring(chessState.lastDebug)
             print("[PhonkChess Status]", msg)
             local parent = (gethui and gethui()) or LocalPlayer:FindFirstChildOfClass("PlayerGui")
             if parent then
@@ -2190,16 +2212,16 @@ local function CreateUI()
                 sg.ResetOnSpawn = false
                 sg.Parent = parent
                 local lbl = Instance.new("TextLabel")
-                lbl.Size = UDim2.new(0, 440, 0, 140)
-                lbl.Position = UDim2.new(0.5, -220, 0.12, 0)
+                lbl.Size = UDim2.new(0, 460, 0, 160)
+                lbl.Position = UDim2.new(0.5, -230, 0.1, 0)
                 lbl.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
-                lbl.BackgroundTransparency = 0.12
+                lbl.BackgroundTransparency = 0.1
                 lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
                 lbl.TextWrapped = true
-                lbl.TextSize = 13
+                lbl.TextSize = 12
                 lbl.Text = msg
                 lbl.Parent = sg
-                task.delay(6, function()
+                task.delay(8, function()
                     if sg and sg.Parent then sg:Destroy() end
                 end)
             end
