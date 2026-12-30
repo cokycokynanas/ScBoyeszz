@@ -2027,10 +2027,10 @@ local function CreateUI()
                         local toSq = best:sub(3, 4)
                         if chessState.hintOnly then
                             pcall(function()
-                                Rayfield:Notify({
+                                game:GetService("StarterGui"):SetCore("SendNotification", {
                                     Title = "💡 Phonk Chess Hint",
-                                    Content = "Langkah Terbaik: " .. fromSq .. " ➔ " .. toSq,
-                                    Duration = 3
+                                    Text = "Langkah Terbaik: " .. fromSq .. " ➔ " .. toSq,
+                                    Duration = 4
                                 })
                             end)
                         end
@@ -2082,13 +2082,18 @@ local function CreateUI()
         Name = "🔍 Cek Status Match Phonk Chess",
         Callback = function()
             initPhonkChessListener()
+            local remote = ReplicatedStorage:FindFirstChild("ChessBattle")
+            local msg = "Remote: " .. (remote and "ADA" or "TIDAK ADA") .. " | MatchID: " .. tostring(chessState.matchId) .. " | Last: " .. tostring(chessState.lastDebug)
             pcall(function()
-                Rayfield:Notify({
+                game:GetService("StarterGui"):SetCore("SendNotification", {
                     Title = "Phonk Chess Status",
-                    Content = "MatchID: " .. tostring(chessState.matchId) .. "\nLast: " .. tostring(chessState.lastDebug),
-                    Duration = 4
+                    Text = msg,
+                    Duration = 5
                 })
             end)
+            if setclipboard then
+                pcall(setclipboard, msg)
+            end
         end
     })
 
