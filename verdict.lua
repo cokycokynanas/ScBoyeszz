@@ -2003,6 +2003,7 @@ local function CreateUI()
             local args = {...}
             local action = tostring(args[1] or "")
             chessState.lastDebug = action .. " | " .. tostring(args[2] or "") .. " | " .. tostring(args[3] or "")
+            print("[PhonkChess OnClientEvent]", chessState.lastDebug)
 
             for i, v in ipairs(args) do
                 if type(v) == "number" and v < 0 and not chessState.matchId then
@@ -2083,16 +2084,29 @@ local function CreateUI()
         Callback = function()
             initPhonkChessListener()
             local remote = ReplicatedStorage:FindFirstChild("ChessBattle")
-            local msg = "Remote: " .. (remote and "ADA" or "TIDAK ADA") .. " | MatchID: " .. tostring(chessState.matchId) .. " | Last: " .. tostring(chessState.lastDebug)
-            pcall(function()
-                game:GetService("StarterGui"):SetCore("SendNotification", {
-                    Title = "Phonk Chess Status",
-                    Text = msg,
-                    Duration = 5
-                })
-            end)
-            if setclipboard then
-                pcall(setclipboard, msg)
+            local msg = "Remote: " .. (remote and "ADA" or "TIDAK ADA") .. " | MatchID: " .. tostring(chessState.matchId) .. " | FEN: " .. tostring(chessState.lastFen ~= nil) .. "\nLast: " .. tostring(chessState.lastDebug)
+            print("[PhonkChess Status]", msg)
+            local parent = (gethui and gethui()) or LocalPlayer:FindFirstChildOfClass("PlayerGui")
+            if parent then
+                local old = parent:FindFirstChild("PhonkChessDebugGui")
+                if old then old:Destroy() end
+                local sg = Instance.new("ScreenGui")
+                sg.Name = "PhonkChessDebugGui"
+                sg.ResetOnSpawn = false
+                sg.Parent = parent
+                local lbl = Instance.new("TextLabel")
+                lbl.Size = UDim2.new(0, 320, 0, 70)
+                lbl.Position = UDim2.new(0.5, -160, 0.15, 0)
+                lbl.BackgroundColor3 = Color3.fromRGB(20, 20, 30)
+                lbl.BackgroundTransparency = 0.15
+                lbl.TextColor3 = Color3.fromRGB(255, 255, 255)
+                lbl.TextWrapped = true
+                lbl.TextSize = 13
+                lbl.Text = msg
+                lbl.Parent = sg
+                task.delay(6, function()
+                    if sg and sg.Parent then sg:Destroy() end
+                end)
             end
         end
     })
