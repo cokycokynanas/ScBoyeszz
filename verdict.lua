@@ -1948,6 +1948,150 @@ local function CreateUI()
     local GameTab = Window:CreateTab("Games Hub", "gamepad-2")
     windows.GameScripts = GameTab
 
+    GameTab:CreateSection("Phonk Chess (Auto-Play & Best Move)")
+
+    local chessState = {
+        matchId = nil,
+        moveIndex = 0,
+        lastFen = nil,
+        autoPlay = false,
+        hintOnly = false,
+        moveDelay = 0.8,
+        hooked = false,
+        lastDebug = "Belum ada data match"
+    }
+
+    local function getStockfishBestMove(fen)
+        if not fen or fen == "" then return nil end
+        local url = "https://stockfish.online/api/s/v2.php?fen=" .. HttpService:UrlEncode(fen) .. "&depth=12"
+        local req = (syn and syn.request) or http_request or request
+        local raw = nil
+        if req then
+            local ok, res = pcall(function()
+                return req({ Url = url, Method = "GET" })
+            end)
+            if ok and res and res.Body then
+                raw = res.Body
+            end
+        else
+            local ok, res = pcall(function()
+                return game:HttpGet(url)
+            end)
+            if ok and res then raw = res end
+        end
+        if raw then
+            local ok, data = pcall(function() return HttpService:JSONDecode(raw) end)
+            if ok and data and data.success and data.bestmove then
+                -- format biasanya: "bestmove e2e4 ponder e7e5"
+                local mv = tostring(data.bestmove):match("bestmove%s+([a-h][1-8][a-h][1-8])")
+                if not mv then
+                    mv = tostring(data.bestmove):match("^([a-h][1-8][a-h][1-8])")
+                end
+                return mv
+            end
+        end
+        return nil
+    end
+
+    local function initPhonkChessListener()
+        if chessState.hooked then return end
+        local remote = ReplicatedStorage:FindFirstChild("ChessBattle")
+        if not remote or not remote:IsA("RemoteEvent") then return end
+        chessState.hooked = true
+
+        setConn("phonkChessClient", remote.OnClientEvent:Connect(function(...)
+            local args = {...}
+            local action = tostring(args[1] or "")
+            chessState.lastDebug = action .. " | " .. tostring(args[2] or "") .. " | " .. tostring(args[3] or "")
+
+            for i, v in ipairs(args) do
+                if type(v) == "number" and v < 0 and not chessState.matchId then
+                    chessState.matchId = v
+                elseif type(v) == "string" and v:find("/") and v:find(" ") then
+                    -- Deteksi string FEN catur
+                    chessState.lastFen = v
+                elseif type(v) == "table" then
+                    if v.matchId then chessState.matchId = v.matchId end
+                    if v.fen then chessState.lastFen = v.fen end
+                    if v.moveIndex or v.turn or v.ply then
+                        chessState.moveIndex = v.moveIndex or v.turn or v.ply
+                    end
+                end
+            end
+
+            if chessState.lastFen and (chessState.autoPlay or chessState.hintOnly) then
+                task.spawn(function()
+                    local best = getStockfishBestMove(chessState.lastFen)
+                    if best then
+                        local fromSq = best:sub(1, 2)
+                        local toSq = best:sub(3, 4)
+                        if chessState.hintOnly then
+                            pcall(function()
+                                Rayfield:Notify({
+                                    Title = "💡 Phonk Chess Hint",
+                                    Content = "Langkah Terbaik: " .. fromSq .. " ➔ " .. toSq,
+                                    Duration = 3
+                                })
+                            end)
+                        end
+                        if chessState.autoPlay and chessState.matchId then
+                            task.wait(chessState.moveDelay)
+                            chessState.moveIndex = (chessState.moveIndex or 0) + 1
+                            remote:FireServer("move", chessState.matchId, chessState.moveIndex, fromSq, toSq)
+                        end
+                    end
+                end)
+            end
+        end))
+    end
+
+    GameTab:CreateToggle({
+        Name = "♟️ Auto-Play Phonk Chess (Stockfish)",
+        CurrentValue = false,
+        Callback = function(enabled)
+            chessState.autoPlay = enabled
+            if enabled then
+                initPhonkChessListener()
+            end
+        end
+    })
+
+    GameTab:CreateToggle({
+        Name = "💡 Best Move Hint (Notifikasi Langkah)",
+        CurrentValue = false,
+        Callback = function(enabled)
+            chessState.hintOnly = enabled
+            if enabled then
+                initPhonkChessListener()
+            end
+        end
+    })
+
+    GameTab:CreateSlider({
+        Name = "Delay Gerak Auto-Play (Detik)",
+        Range = {0.2, 3.0},
+        Increment = 0.1,
+        Suffix = "s",
+        CurrentValue = 0.8,
+        Callback = function(val)
+            chessState.moveDelay = tonumber(val) or 0.8
+        end
+    })
+
+    GameTab:CreateButton({
+        Name = "🔍 Cek Status Match Phonk Chess",
+        Callback = function()
+            initPhonkChessListener()
+            pcall(function()
+                Rayfield:Notify({
+                    Title = "Phonk Chess Status",
+                    Content = "MatchID: " .. tostring(chessState.matchId) .. "\nLast: " .. tostring(chessState.lastDebug),
+                    Duration = 4
+                })
+            end)
+        end
+    })
+
     GameTab:CreateSection("Mine a Mountain")
 
     GameTab:CreateToggle({
