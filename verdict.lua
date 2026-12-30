@@ -1908,24 +1908,27 @@ local function setupMobileToggleButton(rawWindow)
     end)
 end
 
-local function wrapFluentTab(rawTab)
+local function wrapWindTab(rawTab)
     local wrapper = {}
     wrapper._rawTab = rawTab
 
     function wrapper:CreateSection(title)
-        return rawTab:AddSection(title or "")
+        return rawTab:Section({
+            Title = title or "",
+            TextXAlignment = "Left",
+            TextSize = 15,
+        })
     end
 
     function wrapper:CreateButton(opts)
-        return rawTab:AddButton({
+        return rawTab:Button({
             Title = opts.Name or opts.Title or "Button",
-            Description = opts.Description or "",
+            Desc = opts.Description or "",
             Callback = opts.Callback or function() end
         })
     end
 
     function wrapper:CreateToggle(opts)
-        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Toggle_" .. tostring(math.random(10000, 99999)))
         local defaultVal = false
         if opts.CurrentValue ~= nil then
             defaultVal = opts.CurrentValue
@@ -1933,113 +1936,126 @@ local function wrapFluentTab(rawTab)
             defaultVal = opts.Default
         end
 
-        local toggle = rawTab:AddToggle(id, {
+        local cb = opts.Callback or function() end
+        local toggleObj
+        toggleObj = rawTab:Toggle({
             Title = opts.Name or opts.Title or "Toggle",
-            Description = opts.Description or "",
-            Default = defaultVal,
-            Callback = opts.Callback or function() end
+            Desc = opts.Description or "",
+            Value = defaultVal,
+            Callback = function(state)
+                if toggleObj then
+                    toggleObj.CurrentValue = state
+                end
+                cb(state)
+            end
         })
 
-        toggle.CurrentValue = toggle.Value
-        function toggle:Set(val)
-            self:SetValue(val)
-            self.CurrentValue = self.Value
+        toggleObj.CurrentValue = defaultVal
+        local origSet = toggleObj.Set
+        function toggleObj:Set(val)
+            self.CurrentValue = val
+            if origSet then
+                pcall(origSet, self, val)
+            end
         end
-        toggle:OnChanged(function()
-            toggle.CurrentValue = toggle.Value
-        end)
 
-        return toggle
+        return toggleObj
     end
 
     function wrapper:CreateSlider(opts)
-        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Slider_" .. tostring(math.random(10000, 99999)))
         local minVal = (opts.Range and opts.Range[1]) or opts.Min or 0
         local maxVal = (opts.Range and opts.Range[2]) or opts.Max or 100
         local inc = opts.Increment or 1
-        local decimals = 0
-        if inc < 1 then
-            local str = tostring(inc)
-            local dot = str:find("%.")
-            if dot then decimals = #str - dot end
-        end
         local defaultVal = opts.CurrentValue or opts.Default or minVal
+        local cb = opts.Callback or function() end
 
-        local slider = rawTab:AddSlider(id, {
+        local sliderObj
+        sliderObj = rawTab:Slider({
             Title = opts.Name or opts.Title or "Slider",
-            Description = opts.Suffix and ("Satuan: " .. opts.Suffix) or opts.Description or "",
-            Default = defaultVal,
-            Min = minVal,
-            Max = maxVal,
-            Rounding = decimals,
-            Callback = opts.Callback or function() end
+            Step = inc,
+            Value = {
+                Min = minVal,
+                Max = maxVal,
+                Default = defaultVal,
+            },
+            Callback = function(val)
+                if sliderObj then
+                    sliderObj.CurrentValue = val
+                end
+                cb(val)
+            end
         })
 
-        slider.CurrentValue = slider.Value
-        function slider:Set(val)
-            self:SetValue(val)
-            self.CurrentValue = self.Value
+        sliderObj.CurrentValue = defaultVal
+        local origSet = sliderObj.Set
+        function sliderObj:Set(val)
+            self.CurrentValue = val
+            if origSet then
+                pcall(origSet, self, val)
+            end
         end
-        slider:OnChanged(function()
-            slider.CurrentValue = slider.Value
-        end)
 
-        return slider
+        return sliderObj
     end
 
     function wrapper:CreateDropdown(opts)
-        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Dropdown_" .. tostring(math.random(10000, 99999)))
         local defaultVal = opts.CurrentOption
         if type(defaultVal) == "table" then
             defaultVal = defaultVal[1]
         end
         local values = opts.Options or opts.Values or {}
+        local cb = opts.Callback or function() end
 
-        local dd = rawTab:AddDropdown(id, {
+        local ddObj
+        ddObj = rawTab:Dropdown({
             Title = opts.Name or opts.Title or "Dropdown",
-            Description = opts.Description or "",
             Values = values,
+            Value = defaultVal,
             Multi = opts.MultipleOptions or opts.Multi or false,
-            Default = defaultVal,
-            Callback = opts.Callback or function() end
+            AllowNone = true,
+            Callback = function(option)
+                if ddObj then
+                    ddObj.CurrentOption = option
+                end
+                cb(option)
+            end
         })
 
-        dd.CurrentOption = dd.Value
-        function dd:Set(val)
+        ddObj.CurrentOption = defaultVal
+        local origSelect = ddObj.Select
+        function ddObj:Set(val)
             local chosen = (type(val) == "table" and val[1]) or val
-            self:SetValue(chosen)
-            self.CurrentOption = self.Value
-        end
-        function dd:Refresh(newValues, clear)
-            self:SetValues(newValues)
-            if clear and #newValues > 0 then
-                self:SetValue(newValues[1])
+            self.CurrentOption = chosen
+            if origSelect then
+                pcall(origSelect, self, chosen)
             end
-            self.CurrentOption = self.Value
         end
-        dd:OnChanged(function()
-            dd.CurrentOption = dd.Value
-        end)
+        local origRefresh = ddObj.Refresh
+        function ddObj:Refresh(newValues, clear)
+            if origRefresh then
+                pcall(origRefresh, self, newValues)
+            end
+            if clear and #newValues > 0 then
+                self:Set(newValues[1])
+            end
+        end
 
-        return dd
+        return ddObj
     end
 
     function wrapper:CreateInput(opts)
-        local id = opts.Flag or (opts.Name and opts.Name:gsub("[%s%p]+", "_")) or ("Input_" .. tostring(math.random(10000, 99999)))
-        local input = rawTab:AddInput(id, {
+        return rawTab:Input({
             Title = opts.Name or opts.Title or "Input",
-            Default = opts.CurrentValue or opts.Default or "",
+            Value = opts.CurrentValue or opts.Default or "",
             Placeholder = opts.PlaceholderText or opts.Placeholder or "",
-            Finished = true,
             Callback = opts.Callback or function() end
         })
-        return input
     end
 
     function wrapper:CreateParagraph(opts)
-        return rawTab:AddParagraph({
+        return rawTab:Paragraph({
             Title = opts.Title or opts.Name or "",
-            Content = opts.Content or ""
+            Desc = opts.Content or ""
         })
     end
 
@@ -2047,31 +2063,28 @@ local function wrapFluentTab(rawTab)
 end
 
 local function CreateUI()
-    -- Load Fluent UI
-    local success, fl = pcall(function()
-        return loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua"))()
+    -- Load WindUI (Ringan & Mobile Friendly)
+    local success, wui = pcall(function()
+        return loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
     end)
-    if not success or not fl then
-        success, fl = pcall(function()
-            return loadstring(game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/download/1.1.0/main.lua"))()
-        end)
-    end
-    if not success or not fl then
-        warn("[Boyesz Tonz] Failed to load Fluent UI library")
+    if not success or not wui then
+        warn("[Boyesz Tonz] Failed to load WindUI library")
         return
     end
-    Fluent = fl
-    Rayfield = fl -- Compatibility alias
+    Fluent = wui
+    Rayfield = wui -- Compatibility alias
 
-    -- Create Window with Fluent UI
-    local rawWindow = Fluent:CreateWindow({
+    -- Create Window with WindUI
+    local rawWindow = wui:CreateWindow({
         Title = "Boyesz Tonz Tools",
-        SubTitle = "v2 · By Boyeszz Tonz ♡",
-        TabWidth = 160,
-        Size = UDim2.fromOffset(580, 460),
-        Acrylic = false, -- False agar ringan dan anti-lag di HP/Mobile
+        Icon = "zap",
+        Author = "v2 · By Boyeszz Tonz ♡",
+        Folder = "BoyeszTonz_WindUI",
+        Size = UDim2.fromOffset(560, 420),
+        Transparent = true,
         Theme = "Dark",
-        MinimizeKey = Enum.KeyCode.LeftControl
+        SideBarWidth = 170,
+        HasOutline = true,
     })
     windows.Window = rawWindow
 
@@ -2079,11 +2092,12 @@ local function CreateUI()
     function Window:CreateTab(title, icon)
         local iconName = icon
         if icon == "sword" then iconName = "swords" end
-        local rawTab = rawWindow:AddTab({
+        local rawTab = rawWindow:Tab({
             Title = title,
-            Icon = iconName
+            Icon = iconName,
+            Locked = false,
         })
-        return wrapFluentTab(rawTab)
+        return wrapWindTab(rawTab)
     end
 
     -- 1. MAIN TAB (Karakter & Fisik)
@@ -4409,24 +4423,15 @@ local function CreateUI()
         end
     })
 
-    ConfigTab:CreateSection("Fluent UI Theme & Interface")
+    ConfigTab:CreateSection("WindUI Theme & Interface")
     ConfigTab:CreateDropdown({
-        Name = "Pilih Tema Fluent",
-        Options = {"Dark", "Darker", "Light", "Aqua", "Amethyst", "Rose"},
+        Name = "Pilih Tema WindUI",
+        Options = {"Dark", "Light", "Rose", "Plant", "Red", "Indigo", "Sky", "Violet", "Amber", "Emerald"},
         CurrentOption = {"Dark"},
         Callback = function(theme)
             local chosen = (type(theme) == "table" and theme[1]) or theme
             if Fluent and Fluent.SetTheme then
-                Fluent:SetTheme(chosen)
-            end
-        end
-    })
-    ConfigTab:CreateToggle({
-        Name = "Efek Blur Acrylic (Kaca)",
-        CurrentValue = false,
-        Callback = function(enabled)
-            if Fluent and Fluent.ToggleAcrylic then
-                Fluent:ToggleAcrylic(enabled)
+                pcall(function() Fluent:SetTheme(chosen) end)
             end
         end
     })
